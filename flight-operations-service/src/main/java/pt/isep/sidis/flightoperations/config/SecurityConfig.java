@@ -1,4 +1,3 @@
-
 package pt.isep.sidis.flightoperations.config;
 
 import org.springframework.context.annotation.Bean;
@@ -16,10 +15,13 @@ public class SecurityConfig {
             throws Exception {
 
         http
-                .csrf(csrf -> csrf.ignoringRequestMatchers("/api/**"))
+                .csrf(csrf -> csrf.ignoringRequestMatchers("/api/**", "/h2-console/**"))
+                .headers(headers -> headers
+                        .frameOptions(frame -> frame.sameOrigin())
+                )
                 .authorizeHttpRequests(auth -> auth
-                        .requestMatchers(HttpMethod.GET, "/actuator/health")
-                        .permitAll()
+                        .requestMatchers("/h2-console/**").permitAll() // <-- ESTA LINHA TIRA O POP-UP DO USER/123
+                        .requestMatchers(HttpMethod.GET, "/actuator/health").permitAll()
                         .anyRequest().authenticated()
                 )
                 .httpBasic(Customizer.withDefaults());
