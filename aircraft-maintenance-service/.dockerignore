@@ -1,0 +1,13 @@
+target/
+.git/
+.gitignore
+.idea/
+*.iml
+data/
+uploads/
+certs/
+*.log
+*.md
+Dockerfile*
+docker-compose*
+.env*

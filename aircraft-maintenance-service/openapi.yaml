@@ -1,0 +1,438 @@
+openapi: 3.1.0
+info:
+  title: Aircraft Maintenance Service API (v3)
+  version: 3.0.0
+  description: |
+    API externa v3 do **aircraft-maintenance-service** (SIDIS_3DA_G09): Event Sourcing com snapshots
+    a cada 7 eventos, consultas temporais (`?at=`), reservas/compensação da **Saga T3** (turnaround
+    mínimo de 39 min) e reconstrução de read models CQRS.
+
+    **Autenticação e RBAC (OAuth2 Resource Server — JWT RS256):**
+    - `ADMIN`: acesso total, incluindo rebuild de read models.
+    - `FLIGHT_PLANNER`: reservas/libertação de aeronaves e leitura de estado/eventos.
+    - `MAINTENANCE_ENGINEER`: grounding, return-to-service, gestão legada e leitura.
+    - `AUDITOR`: apenas leitura (incluindo `/events` e `/state`).
+
+    > **Endpoints legados:** o serviço já inclui `springdoc-openapi-starter-webmvc-ui:3.0.3`,
+    > expondo automaticamente os controladores legados (`AircraftController` e `MaintenanceController`)
+    > em `/v3/api-docs` e `/swagger-ui.html`.
+servers:
+  - url: https://localhost:8443
+    description: Ambiente local com mTLS estrito (perfil mtls)
+  - url: http://localhost:8081
+    description: Ambiente local HTTP (sem mTLS — dev)
+security:
+  - bearerAuth: []
+tags:
+  - name: Event Sourcing
+    description: Estado atual/temporal, histórico de eventos e transições operacionais
+  - name: Saga T3
+    description: Reservas e compensação idempotente de aeronaves
+  - name: Admin
+    description: Operações administrativas sobre projeções CQRS
+
+paths:
+  /api/v3/aircraft/{id}/state:
+    get:
+      tags: [Event Sourcing]
+      operationId: getAircraftState
+      summary: Obter estado atual ou temporal de uma aeronave
+      description: >
+        Reconstrói o estado da aeronave a partir de snapshot + replay do Event Store.
+        Quando `at` é indicado, devolve o estado nesse instante ISO-8601.
+        Roles permitidas: `ADMIN`, `FLIGHT_PLANNER`, `MAINTENANCE_ENGINEER`, `AUDITOR`.
+      parameters:
+        - $ref: "#/components/parameters/AircraftId"
+        - name: at
+          in: query
+          required: false
+          description: Instante ISO-8601 UTC/offset (ex.: `2026-12-24T10:30:00Z`)
+          schema:
+            type: string
+            format: date-time
+      responses:
+        "200":
+          description: Estado da aeronave
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StateView"
+        "400":
+          description: Timestamp `at` inválido
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          description: Aeronave não encontrada ou inexistente no instante `at`
+
+  /api/v3/aircraft/{id}/events:
+    get:
+      tags: [Event Sourcing]
+      operationId: listAircraftEvents
+      summary: Listar histórico de eventos da aeronave
+      description: >
+        Devolve os eventos append-only persistidos no Event Store para a aeronave.
+        Roles permitidas: `ADMIN`, `FLIGHT_PLANNER`, `MAINTENANCE_ENGINEER`, `AUDITOR`.
+      parameters:
+        - $ref: "#/components/parameters/AircraftId"
+      responses:
+        "200":
+          description: Lista ordenada de eventos
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/StoredEvent"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /api/v3/aircraft/{id}/reservations:
+    post:
+      tags: [Saga T3]
+      operationId: reserveAircraft
+      summary: Reservar aeronave (Saga T3)
+      description: >
+        Valida existência, estado `ACTIVE`, sobreposição com manutenções/reservas e turnaround
+        mínimo de **39 minutos**. Em caso de sucesso, grava `AircraftReserved` e coloca resposta
+        no `outbox_messages`.
+        Roles permitidas: `ADMIN`, `FLIGHT_PLANNER`.
+      parameters:
+        - $ref: "#/components/parameters/AircraftId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReserveRequest"
+      responses:
+        "201":
+          description: Reserva confirmada (`status = RESERVED`)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SagaReplyMessage"
+        "409":
+          description: Reserva rejeitada por regra de domínio ou duplicado (`REJECTED` / `DUPLICATE_IGNORED`)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SagaReplyMessage"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /api/v3/aircraft/{id}/reservations/{reservationId}:
+    delete:
+      tags: [Saga T3]
+      operationId: releaseAircraftReservation
+      summary: Libertar reserva / compensação (Saga T3)
+      description: >
+        Executa compensação idempotente gerando `ReservationReleased` (se a reserva já não existir,
+        devolve `RELEASED` com `reasonCode = ALREADY_RELEASED`).
+        Roles permitidas: `ADMIN`, `FLIGHT_PLANNER`.
+      parameters:
+        - $ref: "#/components/parameters/AircraftId"
+        - name: reservationId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: sagaId
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: reason
+          in: query
+          required: false
+          schema:
+            type: string
+            default: MANUAL_RELEASE
+      responses:
+        "200":
+          description: Resultado da libertação/compensação
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SagaReplyMessage"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /api/v3/aircraft/{id}/ground:
+    post:
+      tags: [Event Sourcing]
+      operationId: groundAircraft
+      summary: Colocar aeronave em estado GROUNDED
+      description: >
+        Grava o evento `AircraftGrounded` com controlo de concorrência otimista (OCC).
+        Se `expectedVersion` for omitido, aplica retry automático até 5 tentativas.
+        Roles permitidas: `ADMIN`, `MAINTENANCE_ENGINEER`.
+      parameters:
+        - $ref: "#/components/parameters/AircraftId"
+        - $ref: "#/components/parameters/ExpectedVersion"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReasonRequest"
+      responses:
+        "200":
+          description: Evento gravado no Event Store
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StoredEvent"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          description: Aeronave não encontrada
+        "409":
+          description: Conflito de versão (OCC)
+
+  /api/v3/aircraft/{id}/return-to-service:
+    post:
+      tags: [Event Sourcing]
+      operationId: returnAircraftToService
+      summary: Regressar aeronave ao estado ACTIVE
+      description: >
+        Grava o evento `AircraftReturnedToService` com suporte a `expectedVersion` (OCC).
+        Roles permitidas: `ADMIN`, `MAINTENANCE_ENGINEER`.
+      parameters:
+        - $ref: "#/components/parameters/AircraftId"
+        - $ref: "#/components/parameters/ExpectedVersion"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReturnRequest"
+      responses:
+        "200":
+          description: Evento gravado no Event Store
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StoredEvent"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          description: Aeronave não encontrada
+        "409":
+          description: Conflito de versão (OCC)
+
+  /api/v3/admin/projections/rebuild:
+    post:
+      tags: [Admin]
+      operationId: rebuildReadModels
+      summary: Reconstruir o Read Model CQRS a partir do Event Store
+      description: >
+        Faz replay ordenado de todo o `event_store` e reconstrói `aircraft_read_model`.
+        Role obrigatória: `ADMIN`.
+      responses:
+        "200":
+          description: Reconstrução concluída
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RebuildResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  parameters:
+    AircraftId:
+      name: id
+      in: path
+      required: true
+      description: Matrícula da aeronave (normalizada para maiúsculas, ex.: `CS-TVA`)
+      schema:
+        type: string
+        examples: ["CS-TVA"]
+    ExpectedVersion:
+      name: expectedVersion
+      in: query
+      required: false
+      description: Versão esperada do agregado para OCC estrito
+      schema:
+        type: integer
+        format: int64
+
+  responses:
+    Unauthorized:
+      description: JWT ausente, expirado ou inválido
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    Forbidden:
+      description: Role/scope insuficiente para este endpoint
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+
+  schemas:
+    ReserveRequest:
+      type: object
+      required: [startTime, endTime]
+      properties:
+        sagaId:
+          type: string
+          examples: ["saga-t3-001"]
+        reservationId:
+          type: string
+          examples: ["res-123"]
+        flightId:
+          type: string
+          examples: ["TP1234"]
+        startTime:
+          type: string
+          format: date-time
+          examples: ["2026-12-28T10:00:00Z"]
+        endTime:
+          type: string
+          format: date-time
+          examples: ["2026-12-28T12:00:00Z"]
+
+    ReasonRequest:
+      type: object
+      properties:
+        reason:
+          type: string
+          examples: ["UNSCHEDULED_ENGINE_CHECK"]
+
+    ReturnRequest:
+      type: object
+      properties:
+        notes:
+          type: string
+          examples: ["INSPECTION_CLEARED"]
+
+    SagaReplyMessage:
+      type: object
+      required: [messageId, sagaId, reservationId, registrationNumber, status, processedAt]
+      properties:
+        messageId:
+          type: string
+          format: uuid
+        sagaId:
+          type: string
+        reservationId:
+          type: string
+        registrationNumber:
+          type: string
+        status:
+          type: string
+          enum: [RESERVED, REJECTED, RELEASED, DUPLICATE_IGNORED]
+        reasonCode:
+          type: ["string", "null"]
+          examples:
+            - AIRCRAFT_NOT_FOUND
+            - AIRCRAFT_UNAVAILABLE
+            - INVALID_TIME_WINDOW
+            - RESERVATION_ALREADY_EXISTS
+            - MAINTENANCE_CONFLICT
+            - MAINTENANCE_TURNAROUND_CONFLICT
+            - OVERLAPPING_RESERVATION
+            - INSUFFICIENT_TURNAROUND
+            - ALREADY_RELEASED
+            - DUPLICATE
+        reason:
+          type: ["string", "null"]
+        aggregateVersion:
+          type: ["integer", "null"]
+          format: int64
+        processedAt:
+          type: string
+          format: date-time
+
+    ReservationWindow:
+      type: object
+      properties:
+        reservationId: { type: string }
+        sagaId: { type: string }
+        flightId: { type: string }
+        startTime: { type: string, format: date-time }
+        endTime: { type: string, format: date-time }
+
+    MaintenanceWindow:
+      type: object
+      properties:
+        maintenanceId: { type: string }
+        templateName: { type: string }
+        description: { type: string }
+        componentCategory: { type: string }
+        startTime: { type: string, format: date-time }
+        endTime: { type: string, format: date-time }
+        expectedDurationHours: { type: integer }
+        cost: { type: number, format: double }
+        status: { type: string }
+
+    StateView:
+      type: object
+      properties:
+        registrationNumber: { type: string }
+        modelName: { type: string }
+        status: { type: string, enum: [ACTIVE, INACTIVE, UNDER_MAINTENANCE, GROUNDED] }
+        manufacturingDate: { type: string, format: date }
+        seatingCapacity: { type: integer }
+        modelPhotoUrl: { type: ["string", "null"] }
+        features: { type: ["string", "null"] }
+        engineType: { type: ["string", "null"] }
+        version: { type: integer, format: int64 }
+        asOf: { type: string, format: date-time }
+        activeReservations:
+          type: array
+          items: { $ref: "#/components/schemas/ReservationWindow" }
+        recordedMaintenances:
+          type: array
+          items: { $ref: "#/components/schemas/MaintenanceWindow" }
+
+    StoredEvent:
+      type: object
+      description: Confirmar nomes exatos de campos contra eventsourcing/StoredEvent.java.
+      properties:
+        aggregateId: { type: string }
+        version: { type: integer, format: int64 }
+        eventType: { type: string }
+        payload: { type: object, additionalProperties: true }
+        principal: { type: string }
+        sagaId: { type: ["string", "null"] }
+        traceId: { type: ["string", "null"] }
+        occurredAt: { type: string, format: date-time }
+
+    RebuildResponse:
+      type: object
+      properties:
+        eventsReplayed: { type: integer }
+        aircraftsRebuilt: { type: integer }
+        durationMs: { type: integer, format: int64 }
+
+    ErrorResponse:
+      type: object
+      required: [error, message, timestamp]
+      description: Formato devolvido atualmente pelo SecurityConfig (401/403).
+      properties:
+        error: { type: string, examples: ["UNAUTHORIZED", "FORBIDDEN"] }
+        message: { type: string }
+        timestamp: { type: string, format: date-time }

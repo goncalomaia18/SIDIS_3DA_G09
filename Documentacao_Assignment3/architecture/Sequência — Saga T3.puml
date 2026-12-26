@@ -1,0 +1,45 @@
+sequenceDiagram
+    autonumber
+    participant FO as Flight Ops (Orquestrador)
+    participant MQ as RabbitMQ (Quorum Queues)
+    participant AMS as aircraft-maintenance-service (R1/R2)
+    participant DB as PostgreSQL 17
+
+    FO->>MQ: ReserveAircraftCommand (messageId, sagaId, traceparent)
+    MQ->>AMS: onReserveCommand (competing consumer)
+    AMS->>DB: BEGIN REQUIRES_NEW<br/>INSERT processed_messages ON CONFLICT DO NOTHING
+    DB-->>AMS: inserted = 1 (novo)
+    AMS->>DB: loadCurrent (último snapshot v7*n + replay)
+    AMS->>AMS: validateCanReserve (ACTIVE, sem overlap, turnaround ≥ 39 min)
+
+    alt Válida (ex.: turnaround = 39 min)
+        AMS->>DB: INSERT event_store (AircraftReserved, version+1, principal)
+        Note over AMS,DB: Se (version+1) % 7 == 0 → grava aircraft_snapshots
+        AMS->>DB: UPDATE processed_messages = RESERVED<br/>INSERT outbox_messages (RK: reply.reserved)
+        AMS->>DB: COMMIT
+    else Violação (ex.: turnaround = 38 min)
+        AMS->>DB: UPDATE processed_messages = REJECTED<br/>INSERT outbox_messages (RK: reply.rejected)
+        AMS->>DB: COMMIT
+    else Conflito OCC (2 Sagas concorrentes)
+        DB-->>AMS: UNIQUE violation → ConcurrencyConflictException
+        Note over AMS: Rollback e retry (até 5x) sobre nova versão
+    end
+
+    Note over AMS,MQ: OutboxPublisherScheduler (FOR UPDATE SKIP LOCKED)<br/>extrai traceparent para manter trace único no Jaeger
+    AMS->>MQ: SagaReplyMessage (messageId, aggregateVersion, processedAt)
+    MQ-->>FO: aircraft.saga.replies
+
+    rect rgb(245, 240, 255)
+        Note over FO,DB: Mensagem duplicada (mesmo messageId)
+        MQ->>AMS: ReserveAircraftCommand (repetido)
+        AMS->>DB: INSERT processed_messages ON CONFLICT DO NOTHING → 0 linhas
+        AMS-->>AMS: Devolve DUPLICATE_IGNORED (sem novo evento)
+    end
+
+    rect rgb(255, 242, 242)
+        Note over FO,DB: Compensação T3 (passo posterior da Saga falhou)
+        FO->>MQ: ReleaseAircraftReservationCommand (sagaId, reservationId)
+        MQ->>AMS: onReleaseCommand
+        AMS->>DB: INSERT event_store (ReservationReleased)<br/>INSERT outbox_messages (RK: reply.released)
+        AMS->>MQ: SagaReplyMessage (RELEASED)
+    end

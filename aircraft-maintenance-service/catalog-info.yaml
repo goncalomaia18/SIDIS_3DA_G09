@@ -1,0 +1,79 @@
+apiVersion: backstage.io/v1alpha1
+kind: Component
+metadata:
+  name: aircraft-maintenance-service
+  description: Microsserviço de frota, manutenções, Event Sourcing (WP1.c) e participante da Saga T3 (WP1.a) — SIDIS G09
+  tags:
+    - java
+    - spring-boot-4
+    - event-sourcing
+    - cqrs
+    - saga-t3
+    - rabbitmq-tls
+    - postgresql
+    - mtls
+    - opentelemetry
+  annotations:
+    github.com/project-slug: sidis-3da-g09/SIDIS_3DA_G09
+    backstage.io/kubernetes-id: aircraft-maintenance-service
+    backstage.io/kubernetes-namespace: sidis
+    backstage.io/kubernetes-label-selector: app=aircraft-maintenance-service
+  links:
+    - url: ../docs/adr/ADR-001-shared-event-store.md
+      title: ADR-001 Event Store partilhado
+      icon: docs
+    - url: ../docs/architecture/event-sourcing-and-schema-evolution.md
+      title: Event Sourcing & Evolução de Schemas
+      icon: docs
+    - url: ../docs/architecture/diagrams.md
+      title: Diagramas (incl. GAUM WP1.b)
+      icon: docs
+    - url: ../docs/architecture/observability.md
+      title: Observability (WP2)
+      icon: dashboard
+    - url: ../docs/runbooks/dlq-reprocessing.md
+      title: Runbook DLQ Saga T3
+      icon: alert
+spec:
+  type: service
+  lifecycle: production
+  owner: team-g09
+  system: sidis-g09
+  providesApis:
+    - aircraft-maintenance-api-v3
+  dependsOn:
+    - resource:default/aircraft-postgres
+    - resource:default/sidis-rabbitmq
+---
+apiVersion: backstage.io/v1alpha1
+kind: API
+metadata:
+  name: aircraft-maintenance-api-v3
+  description: Contrato REST v3 (Event Sourcing, consultas temporais e reservas/compensação da Saga T3)
+spec:
+  type: openapi
+  lifecycle: production
+  owner: team-g09
+  system: sidis-g09
+  definition:
+    $text: ./openapi.yaml
+---
+apiVersion: backstage.io/v1alpha1
+kind: Resource
+metadata:
+  name: aircraft-postgres
+  description: PostgreSQL 17 partilhado (event_store, aircraft_snapshots, read models, processed_messages e outbox_messages)
+spec:
+  type: database
+  owner: team-g09
+  system: sidis-g09
+---
+apiVersion: backstage.io/v1alpha1
+kind: Resource
+metadata:
+  name: sidis-rabbitmq
+  description: Broker RabbitMQ 4 com TLS (5671), quorum queues partilhadas e DLQs da Saga T3
+spec:
+  type: message-broker
+  owner: team-g09
+  system: sidis-g09

@@ -1,0 +1,25 @@
+services:
+  rabbitmq:
+    volumes:
+      - ./certs:/etc/certs:ro
+      - ./infra/rabbitmq/rabbitmq.conf:/etc/rabbitmq/rabbitmq.conf:ro
+    ports:
+      - "5671:5671"
+
+  aircraft-maintenance-1:
+    environment:
+      SPRING_PROFILES_ACTIVE: ${EXTRA_PROFILES:-rabbitmq-tls}
+      SPRING_RABBITMQ_PORT: "5671"
+      RABBITMQ_TRUST_STORE: file:/etc/certs/truststore.p12
+      RABBITMQ_TRUST_STORE_PASSWORD: ${CERT_STORE_PASSWORD:-changeit}
+      RABBITMQ_KEY_STORE: file:/etc/certs/client-keystore.p12
+      RABBITMQ_KEY_STORE_PASSWORD: ${CERT_STORE_PASSWORD:-changeit}
+
+  aircraft-maintenance-2:
+    environment:
+      SPRING_PROFILES_ACTIVE: ${EXTRA_PROFILES:-rabbitmq-tls}
+      SPRING_RABBITMQ_PORT: "5671"
+      RABBITMQ_TRUST_STORE: file:/etc/certs/truststore.p12
+      RABBITMQ_TRUST_STORE_PASSWORD: ${CERT_STORE_PASSWORD:-changeit}
+      RABBITMQ_KEY_STORE: file:/etc/certs/client-keystore.p12
+      RABBITMQ_KEY_STORE_PASSWORD: ${CERT_STORE_PASSWORD:-changeit}

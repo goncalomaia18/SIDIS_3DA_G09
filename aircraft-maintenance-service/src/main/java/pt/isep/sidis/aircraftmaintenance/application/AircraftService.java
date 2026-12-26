@@ -11,7 +11,6 @@ import org.springframework.transaction.event.TransactionPhase;
 import pt.isep.sidis.aircraftmaintenance.repositories.AircraftReadRepository;
 import pt.isep.sidis.aircraftmaintenance.readmodel.AircraftReadModel;
 
-
 import pt.isep.sidis.aircraftmaintenance.application.dto.*;
 import pt.isep.sidis.aircraftmaintenance.domain.*;
 import pt.isep.sidis.aircraftmaintenance.repositories.AircraftModelRepository;
@@ -19,6 +18,10 @@ import pt.isep.sidis.aircraftmaintenance.repositories.AircraftRepository;
 import pt.isep.sidis.aircraftmaintenance.client.AircraftPeerClient;
 import pt.isep.sidis.aircraftmaintenance.events.AircraftRegisteredEvent;
 import pt.isep.sidis.aircraftmaintenance.events.AircraftStatusUpdatedEvent;
+import pt.isep.sidis.aircraftmaintenance.eventsourcing.AircraftAggregateState;
+import pt.isep.sidis.aircraftmaintenance.eventsourcing.AircraftDomainEvent;
+import pt.isep.sidis.aircraftmaintenance.eventsourcing.AircraftEventStoreService;
+import pt.isep.sidis.aircraftmaintenance.eventsourcing.CurrentPrincipalProvider;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -41,23 +44,26 @@ public class AircraftService {
     private final AircraftPeerClient aircraftPeerClient;
     private final ApplicationEventPublisher applicationEventPublisher;
     private final AircraftReadRepository aircraftReadRepository;
-
-
+    private final AircraftEventStoreService eventStoreService;
+    private final CurrentPrincipalProvider principalProvider;
 
     public AircraftService(
             AircraftModelRepository modelRepository,
             AircraftRepository aircraftRepository,
             AircraftPeerClient aircraftPeerClient,
             ApplicationEventPublisher applicationEventPublisher,
-            AircraftReadRepository aircraftReadRepository) {
+            AircraftReadRepository aircraftReadRepository,
+            AircraftEventStoreService eventStoreService,
+            CurrentPrincipalProvider principalProvider) {
 
         this.modelRepository = modelRepository;
         this.aircraftRepository = aircraftRepository;
         this.aircraftPeerClient = aircraftPeerClient;
         this.applicationEventPublisher = applicationEventPublisher;
         this.aircraftReadRepository = aircraftReadRepository;
+        this.eventStoreService = eventStoreService;
+        this.principalProvider = principalProvider;
     }
-
 
     private String saveImageLocally(MultipartFile file) {
         if (file == null || file.isEmpty()) {
@@ -108,9 +114,13 @@ public class AircraftService {
         modelRepository.save(model);
     }
 
-
     @Transactional
     public void registerAircraft(RegisterAircraftDTO dto) {
+        registerAircraft(dto, principalProvider.getCurrentPrincipal());
+    }
+
+    @Transactional
+    public void registerAircraft(RegisterAircraftDTO dto, String principal) {
 
         AircraftModel model = modelRepository
                 .findByModelName(new ModelName(dto.modelName()))
@@ -128,6 +138,23 @@ public class AircraftService {
 
         aircraftRepository.save(aircraft);
 
+        String normalizedReg = AircraftEventStoreService.normalizeId(aircraft.getRegistrationNumber().number());
+        AircraftAggregateState esState = eventStoreService.loadCurrent(normalizedReg);
+        eventStoreService.append(
+                esState,
+                new AircraftDomainEvent.AircraftRegistered(
+                        normalizedReg,
+                        model.getModelName().name(),
+                        aircraft.getManufacturingDate(),
+                        aircraft.getActualSeatingCapacity(),
+                        model.getModelPhotoUrl(),
+                        aircraft.getFeatures(),
+                        model.getEngineType()
+                ),
+                principal,
+                null,
+                org.slf4j.MDC.get("traceId")
+        );
 
         AircraftRegisteredEvent event = new AircraftRegisteredEvent(
                 UUID.randomUUID(),
@@ -143,10 +170,7 @@ public class AircraftService {
         );
 
         applicationEventPublisher.publishEvent(event);
-
     }
-
-
 
     public AircraftViewDTO getLocalAircraft(String regNum) {
 
@@ -161,7 +185,6 @@ public class AircraftService {
 
         return mapToViewDTO(aircraft);
     }
-
 
     public AircraftViewDTO getAircraftByRegistrationNumber(String regNum) {
 
@@ -183,7 +206,6 @@ public class AircraftService {
                 aircraft.getEngineType()
         );
     }
-
 
     public List<AircraftViewDTO> searchAircrafts(
             String model,
@@ -215,7 +237,6 @@ public class AircraftService {
                 .toList();
     }
 
-
     @Transactional
     public Map<String, Object> updateAircraftStatusWithReport(
             String regNum,
@@ -231,8 +252,20 @@ public class AircraftService {
                 dto.status().toUpperCase()
         );
 
+        AircraftStatus previous = aircraft.getStatus();
         aircraft.updateStatus(newStatus);
         aircraftRepository.save(aircraft);
+
+        String normalizedReg = AircraftEventStoreService.normalizeId(aircraft.getRegistrationNumber().number());
+        String principal = principalProvider.getCurrentPrincipal();
+        String traceId = org.slf4j.MDC.get("traceId");
+        if (newStatus == AircraftStatus.GROUNDED) {
+            eventStoreService.appendWithRetry(normalizedReg, principal, null, traceId, 5,
+                    s -> new AircraftDomainEvent.AircraftGrounded(normalizedReg, "STATUS_UPDATED_TO_GROUNDED"));
+        } else if (newStatus == AircraftStatus.ACTIVE && previous != AircraftStatus.ACTIVE) {
+            eventStoreService.appendWithRetry(normalizedReg, principal, null, traceId, 5,
+                    s -> new AircraftDomainEvent.AircraftReturnedToService(normalizedReg, "STATUS_UPDATED_TO_ACTIVE"));
+        }
 
         List<String> swapLogs =
                 (newStatus == AircraftStatus.UNDER_MAINTENANCE

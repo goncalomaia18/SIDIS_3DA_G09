@@ -1,0 +1,180 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: sidis
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: aircraft-maintenance-config
+  namespace: sidis
+data:
+  SPRING_PROFILES_ACTIVE: "mtls,rabbitmq-tls"
+  SERVER_PORT: "8443"
+  MANAGEMENT_PORT: "9081"
+  SPRING_DATASOURCE_URL: "jdbc:postgresql://postgres-aircraft:5432/aircraft_db"
+  JPA_DDL_AUTO: "validate"
+  SPRING_RABBITMQ_HOST: "rabbitmq"
+  SPRING_RABBITMQ_PORT: "5671"
+  SAGA_EXCHANGE: "saga.t3.exchange"
+  SAGA_DLX: "saga.t3.dlx"
+  SAGA_RESERVE_QUEUE: "aircraft.saga.reserve"
+  SAGA_RELEASE_QUEUE: "aircraft.saga.release"
+  SIDIS_SECURITY_JWT_MODE: "idp"
+  SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_ISSUER_URI: "https://keycloak.sidis.local/realms/sidis-g09"
+  SIDIS_SECURITY_JWT_ISSUER: "https://keycloak.sidis.local/realms/sidis-g09"
+  SIDIS_SECURITY_JWT_AUDIENCE: "aircraft-maintenance-api"
+  DEV_TOKEN_ENABLED: "false"
+  SSL_KEY_STORE: "file:/etc/certs/server-keystore.p12"
+  SSL_TRUST_STORE: "file:/etc/certs/truststore.p12"
+  RABBITMQ_KEY_STORE: "file:/etc/certs/client-keystore.p12"
+  RABBITMQ_TRUST_STORE: "file:/etc/certs/truststore.p12"
+  MANAGEMENT_ENDPOINTS_WEB_EXPOSURE_INCLUDE: "health,info,prometheus,metrics"
+  MANAGEMENT_ENDPOINT_HEALTH_PROBES_ENABLED: "true"
+  MANAGEMENT_ENDPOINT_HEALTH_GROUP_LIVENESS_INCLUDE: "livenessState"
+  MANAGEMENT_ENDPOINT_HEALTH_GROUP_READINESS_INCLUDE: "readinessState,db,rabbit"
+  OTLP_TRACING_ENABLED: "true"
+  OTLP_TRACES_ENDPOINT: "http://jaeger:4318/v1/traces"
+  OTLP_METRICS_ENABLED: "false"
+  LOG_FORMAT: "ecs"
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: aircraft-maintenance-secret
+  namespace: sidis
+type: Opaque
+stringData:
+  SPRING_DATASOURCE_USERNAME: "CHANGE_ME_DB_USER"
+  SPRING_DATASOURCE_PASSWORD: "CHANGE_ME_DB_PASSWORD"
+  SPRING_RABBITMQ_USERNAME: "CHANGE_ME_MQ_USER"
+  SPRING_RABBITMQ_PASSWORD: "CHANGE_ME_MQ_PASSWORD"
+  SSL_KEY_STORE_PASSWORD: "CHANGE_ME_CERT_STORE_PASSWORD"
+  SSL_TRUST_STORE_PASSWORD: "CHANGE_ME_CERT_STORE_PASSWORD"
+  RABBITMQ_KEY_STORE_PASSWORD: "CHANGE_ME_CERT_STORE_PASSWORD"
+  RABBITMQ_TRUST_STORE_PASSWORD: "CHANGE_ME_CERT_STORE_PASSWORD"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: aircraft-maintenance-service
+  namespace: sidis
+  labels:
+    app: aircraft-maintenance-service
+spec:
+  replicas: 2
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app: aircraft-maintenance-service
+  template:
+    metadata:
+      labels:
+        app: aircraft-maintenance-service
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/path: "/actuator/prometheus"
+        prometheus.io/port: "9081"
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: aircraft-maintenance-service
+          image: ghcr.io/sidis-3da-g09/aircraft-maintenance-service:3.0.0
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: https-mtls
+              containerPort: 8443
+            - name: management
+              containerPort: 9081
+          envFrom:
+            - configMapRef:
+                name: aircraft-maintenance-config
+            - secretRef:
+                name: aircraft-maintenance-secret
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: tls-certs
+              mountPath: /etc/certs
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+            - name: uploads
+              mountPath: /app/uploads
+          resources:
+            requests:
+              cpu: "250m"
+              memory: "384Mi"
+            limits:
+              cpu: "750m"
+              memory: "768Mi"
+          startupProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: management
+            failureThreshold: 30
+            periodSeconds: 5
+          readinessProbe:
+            httpGet:
+              path: /actuator/health/readiness
+              port: management
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: management
+            initialDelaySeconds: 20
+            periodSeconds: 10
+            timeoutSeconds: 2
+            failureThreshold: 3
+      volumes:
+        - name: tls-certs
+          secret:
+            secretName: aircraft-maintenance-tls
+        - name: tmp
+          emptyDir: {}
+        - name: uploads
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: aircraft-maintenance-service
+  namespace: sidis
+  labels:
+    app: aircraft-maintenance-service
+spec:
+  type: ClusterIP
+  selector:
+    app: aircraft-maintenance-service
+  ports:
+    - name: https-mtls
+      port: 8443
+      targetPort: https-mtls
+    - name: management
+      port: 9081
+      targetPort: management
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: aircraft-maintenance-pdb
+  namespace: sidis
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: aircraft-maintenance-service
