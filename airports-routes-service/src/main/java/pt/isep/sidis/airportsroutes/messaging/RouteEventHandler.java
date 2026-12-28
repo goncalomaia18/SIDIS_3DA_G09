@@ -28,10 +28,13 @@ public class RouteEventHandler {
         publisher.publishRouteCreated(event);
     }
 
-
     @RabbitListener(queues = "#{routeCreatedQueue.name}")
     @Transactional
     public void handleRouteCreated(RouteCreatedEvent event) {
+        if (routeReadRepository.existsById(event.routeId())) {
+            System.out.println("READ MODEL - DUPLICATE IGNORED: " + event.routeId());
+            return;
+        }
 
         RouteReadModel readModel = new RouteReadModel(
                 event.routeId(),
@@ -59,10 +62,7 @@ public class RouteEventHandler {
         );
     }
 
-
-
     // 3. Consumidor RabbitMQ: atualiza o Read Model quando a rota é alterada
-
     @RabbitListener(queues = "#{routeUpdatedQueue.name}")
     @Transactional
     public void handleRouteUpdated(RouteUpdatedEvent event) {
@@ -98,8 +98,6 @@ public class RouteEventHandler {
                     );
                 });
     }
-
-
 
     @RabbitListener(queues = "#{routeDeactivatedQueue.name}")
     @Transactional

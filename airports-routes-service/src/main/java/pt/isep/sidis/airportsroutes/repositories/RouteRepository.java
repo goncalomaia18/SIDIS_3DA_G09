@@ -16,6 +16,8 @@ public interface RouteRepository extends JpaRepository<Route, Long> {
 
     Optional<Route> findByRouteId(RouteId routeId);
 
+    boolean existsByRouteId(RouteId routeId);
+
     Page<Route> findByOrigin_IataCode_Code(String originIata, Pageable pageable);
 
     Page<Route> findByDestination_IataCode_Code(String destinationIata, Pageable pageable);

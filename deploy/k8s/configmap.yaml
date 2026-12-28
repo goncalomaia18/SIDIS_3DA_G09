@@ -1,0 +1,19 @@
+﻿apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: airports-routes-config
+data:
+  SERVER_PORT: "8083"
+  SPRING_DATASOURCE_URL: "jdbc:postgresql://postgres:5432/airports_routes_db"
+  SPRING_RABBITMQ_HOST: "rabbitmq"
+  SPRING_RABBITMQ_PORT: "5671"
+  SPRING_RABBITMQ_SSL_ENABLED: "true"
+  SPRING_RABBITMQ_SSL_ALGORITHM: "TLSv1.3"
+  SPRING_RABBITMQ_SSL_VERIFY_HOSTNAME: "false"
+  SPRING_RABBITMQ_SSL_VALIDATE_SERVER_CERTIFICATE: "false"
+  ZIPKIN_ENDPOINT: "http://zipkin:9411/api/v2/spans"
+  LOGGING_STRUCTURED_FORMAT_CONSOLE: "logstash"
+  KEYCLOAK_ISSUER_URI: "http://keycloak:8080/realms/sidis-realm"
+  KEYCLOAK_JWK_URI: "http://keycloak:8080/realms/sidis-realm/protocol/openid-connect/certs"
+  SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_ISSUER_URI: "http://keycloak:8080/realms/sidis-realm"
+  SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_JWK_SET_URI: "http://keycloak:8080/realms/sidis-realm/protocol/openid-connect/certs"

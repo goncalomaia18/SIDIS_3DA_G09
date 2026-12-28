@@ -3,17 +3,21 @@ package pt.isep.sidis.airportsroutes.bootstrapper;
 import org.springframework.boot.CommandLineRunner;
 import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
-import pt.isep.sidis.airportsroutes.application.dto.CreateRouteDTO;
 import pt.isep.sidis.airportsroutes.application.RouteService;
+import pt.isep.sidis.airportsroutes.application.dto.CreateRouteDTO;
+import pt.isep.sidis.airportsroutes.domain.RouteId;
+import pt.isep.sidis.airportsroutes.repositories.RouteRepository;
 
 @Component
 @Order(4)
 public class RouteBootstrapper implements CommandLineRunner {
 
     private final RouteService routeService;
+    private final RouteRepository routeRepository;
 
-    public RouteBootstrapper(RouteService routeService) {
+    public RouteBootstrapper(RouteService routeService, RouteRepository routeRepository) {
         this.routeService = routeService;
+        this.routeRepository = routeRepository;
     }
 
     @Override
@@ -43,9 +47,13 @@ public class RouteBootstrapper implements CommandLineRunner {
     }
 
     private void saveRouteSafe(String routeId, String origin, String destination, int time, double range, int capacity) {
+        if (routeRepository.existsByRouteId(new RouteId(routeId))) {
+            return;
+        }
         try {
             routeService.createRoute(new CreateRouteDTO(routeId, origin, destination, time, range, capacity));
         } catch (Exception e) {
+            System.err.println("BOOTSTRAP WP3: Failed to create route " + routeId + ": " + e.getMessage());
         }
     }
 }
