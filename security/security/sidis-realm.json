@@ -1,0 +1,83 @@
+{
+  "realm": "sidis-realm",
+  "enabled": true,
+  "sslRequired": "none",
+  "roles": {
+    "realm": [
+      { "name": "ADMIN", "description": "System administrator" },
+      { "name": "FLIGHT_PLANNER", "description": "Flight scheduling and saga orchestration" },
+      { "name": "MAINTENANCE_ENGINEER", "description": "Aircraft maintenance operations" },
+      { "name": "AUDITOR", "description": "Read-only access including audit and event history" },
+      { "name": "AIRPORT_ADMIN", "description": "Administrator for airports, capacities and night curfews" },
+      { "name": "ROUTE_MANAGER", "description": "Manager for airline routes" },
+      { "name": "FLIGHT_OPERATOR", "description": "Operator for flight scheduling and queries" },
+      { "name": "INTERNAL_SERVICE", "description": "Service-to-service communication role" }
+    ]
+  },
+  "users": [
+    {
+      "username": "admin.airport",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Airport",
+      "lastName": "Admin",
+      "email": "admin@sidis.isep.ipp.pt",
+      "credentials": [
+        { "type": "password", "value": "admin123", "temporary": false }
+      ],
+      "realmRoles": ["ADMIN", "AIRPORT_ADMIN", "ROUTE_MANAGER"]
+    },
+    {
+      "username": "operator.flight",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Flight",
+      "lastName": "Operator",
+      "email": "operator@sidis.isep.ipp.pt",
+      "credentials": [
+        { "type": "password", "value": "operator123", "temporary": false }
+      ],
+      "realmRoles": ["FLIGHT_PLANNER", "FLIGHT_OPERATOR"]
+    },
+    {
+      "username": "auditor.sidis",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "System",
+      "lastName": "Auditor",
+      "email": "auditor@sidis.isep.ipp.pt",
+      "credentials": [
+        { "type": "password", "value": "auditor123", "temporary": false }
+      ],
+      "realmRoles": ["AUDITOR"]
+    }
+  ],
+  "clients": [
+    {
+      "clientId": "sidis-gateway-cli",
+      "enabled": true,
+      "publicClient": true,
+      "directAccessGrantsEnabled": true,
+      "standardFlowEnabled": true,
+      "redirectUris": ["http://localhost:*"]
+    },
+    {
+      "clientId": "flight-operations-client",
+      "enabled": true,
+      "publicClient": false,
+      "secret": "flight-ops-secret-2026",
+      "serviceAccountsEnabled": true,
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false
+    },
+    {
+      "clientId": "airports-routes-client",
+      "enabled": true,
+      "publicClient": false,
+      "secret": "airports-routes-secret-2026",
+      "serviceAccountsEnabled": true,
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false
+    }
+  ]
+}
