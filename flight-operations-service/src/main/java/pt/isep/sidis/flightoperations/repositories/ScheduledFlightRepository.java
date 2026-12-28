@@ -10,10 +10,14 @@ import pt.isep.sidis.flightoperations.domain.ScheduledFlight;
 
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
 
 @Repository
 public interface ScheduledFlightRepository
         extends JpaRepository<ScheduledFlight, Long> {
+
+    Optional<ScheduledFlight> findByFlightUuid(UUID flightUuid);
 
     // Verificar se existe um voo de determinada aeronave
     // com um estado específico

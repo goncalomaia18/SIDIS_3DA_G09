@@ -14,6 +14,7 @@ import pt.isep.sidis.flightoperations.application.dto.CreateScheduledFlightDTO;
 import pt.isep.sidis.flightoperations.application.dto.ScheduledFlightViewDTO;
 
 import java.util.List;
+import java.security.Principal;
 import java.util.stream.Collectors;
 
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -36,9 +37,12 @@ public class ScheduledFlightController {
 
     @PostMapping
     public ResponseEntity<EntityModel<ScheduledFlightViewDTO>> scheduleFlight(
-            @Valid @RequestBody CreateScheduledFlightDTO dto) {
+            @Valid @RequestBody CreateScheduledFlightDTO dto,
+            Principal principal) {
 
-        ScheduledFlightViewDTO created = commandHandler.scheduleFlight(dto);
+        String principalName = principal == null ? "anonymous" : principal.getName();
+        ScheduledFlightViewDTO created =
+                commandHandler.scheduleFlight(dto, principalName);
 
         EntityModel<ScheduledFlightViewDTO> resource =
                 EntityModel.of(created);

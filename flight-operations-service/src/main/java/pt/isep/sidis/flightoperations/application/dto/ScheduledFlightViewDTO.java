@@ -6,4 +6,9 @@ public record ScheduledFlightViewDTO(
         String registrationNumber,
         String scheduledDateTime,
         String status
-) {}
+) {
+    public String flightDesignator() {
+        return "A1-" + routeId + "-" + registrationNumber + "-"
+                + scheduledDateTime.replace("-", "").replace(":", "").replace("T", "-");
+    }
+}

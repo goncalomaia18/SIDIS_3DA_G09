@@ -5,6 +5,7 @@ import jakarta.persistence.*;
 import org.springframework.util.Assert;
 
 import java.time.LocalDateTime;
+import java.util.UUID;
 
 @Entity
 public class ScheduledFlight {
@@ -15,6 +16,9 @@ public class ScheduledFlight {
 
     @Version
     private Long version;
+
+    @Column(nullable = false, unique = true, updatable = false)
+    private UUID flightUuid;
 
     @Column(nullable = false)
     private LocalDateTime scheduledDateTime;
@@ -63,7 +67,8 @@ public class ScheduledFlight {
                 aircraftRegistrationNumber.trim().toUpperCase();
 
         this.scheduledDateTime = scheduledDateTime;
-        this.status = FlightStatus.SCHEDULED;
+        this.status = FlightStatus.PENDING;
+        this.flightUuid = UUID.randomUUID();
     }
 
     public void updateStatus(FlightStatus newStatus) {
@@ -85,6 +90,17 @@ public class ScheduledFlight {
     // Getters
     public Long getPk() {
         return pk;
+    }
+
+    public UUID getFlightUuid() {
+        return flightUuid;
+    }
+
+    @PrePersist
+    private void ensureFlightUuid() {
+        if (flightUuid == null) {
+            flightUuid = UUID.randomUUID();
+        }
     }
 
     public Long getVersion() {
