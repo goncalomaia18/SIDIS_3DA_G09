@@ -6,8 +6,10 @@ import org.springframework.transaction.annotation.Transactional;
 
 import pt.isep.sidis.flightoperations.application.dto.RouteUtilizationDTO;
 import pt.isep.sidis.flightoperations.application.dto.ScheduledFlightViewDTO;
+import pt.isep.sidis.flightoperations.client.FlightPeerClient;
 import pt.isep.sidis.flightoperations.readmodel.ScheduledFlightReadModel;
 import pt.isep.sidis.flightoperations.repositories.ScheduledFlightReadRepository;
+import pt.isep.sidis.flightoperations.repositories.ScheduledFlightRepository;
 
 import java.util.List;
 
@@ -15,10 +17,17 @@ import java.util.List;
 public class ScheduledFlightQueryHandler {
 
     private final ScheduledFlightReadRepository readRepository;
+    private final FlightPeerClient flightPeerClient;
+    private final ScheduledFlightRepository writeRepository;
 
     public ScheduledFlightQueryHandler(
-            ScheduledFlightReadRepository readRepository) {
+            ScheduledFlightReadRepository readRepository,
+            FlightPeerClient flightPeerClient,
+            ScheduledFlightRepository writeRepository) {
+
         this.readRepository = readRepository;
+        this.flightPeerClient = flightPeerClient;
+        this.writeRepository = writeRepository;
     }
 
     @Transactional(readOnly = true)
@@ -33,11 +42,35 @@ public class ScheduledFlightQueryHandler {
                 .toList();
     }
 
-    @Transactional(readOnly = true)
     public List<ScheduledFlightViewDTO> getScheduledFlightsByAircraft(
             String registrationNumber) {
 
-        return getLocalFlightsByAircraft(registrationNumber);
+        List<ScheduledFlightViewDTO> localFlights =
+                getLocalFlightsByAircraft(registrationNumber);
+
+        if (!localFlights.isEmpty()) {
+            return localFlights;
+        }
+
+        List<ScheduledFlightViewDTO> peerFlights =
+                flightPeerClient.findFlightsOnPeers(
+                        registrationNumber.trim().toUpperCase());
+        if (!peerFlights.isEmpty()) {
+            return peerFlights;
+        }
+
+        // Query-side graceful degradation: use the write model if read peers fail.
+        return writeRepository
+                .findByAircraftRegistrationNumber(
+                        registrationNumber.trim().toUpperCase())
+                .stream()
+                .map(flight -> new ScheduledFlightViewDTO(
+                        flight.getFlightUuid(),
+                        flight.getRouteId(),
+                        flight.getAircraftRegistrationNumber(),
+                        flight.getScheduledDateTime().toString(),
+                        flight.getStatus().name()))
+                .toList();
     }
 
     @Transactional(readOnly = true)

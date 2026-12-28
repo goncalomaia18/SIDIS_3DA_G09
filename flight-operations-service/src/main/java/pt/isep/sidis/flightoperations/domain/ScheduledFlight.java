@@ -73,7 +73,8 @@ public class ScheduledFlight {
                 aircraftRegistrationNumber.trim().toUpperCase();
 
         this.scheduledDateTime = scheduledDateTime;
-        this.status = FlightStatus.SCHEDULED;
+        this.status = FlightStatus.PENDING;
+        this.flightUuid = UUID.randomUUID();
     }
 
     @PrePersist
