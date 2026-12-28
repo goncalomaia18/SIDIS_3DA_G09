@@ -1,0 +1,478 @@
+{
+  "info": {
+    "_postman_id": "g09-aircraft-maintenance-v3-2026",
+    "name": "SIDIS G09 — Aircraft & Maintenance v3 (ES + Saga T3 + RBAC)",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "description": "Testes automatizados para Event Sourcing, snapshots, consulta temporal (?at=), OCC, turnaround 38 vs 39 min, compensação idempotente, RBAC (4 roles) e health probes."
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:8081" },
+    { "key": "mgmtUrl", "value": "http://localhost:9081" },
+    { "key": "aircraftId", "value": "CS-TVA" },
+    { "key": "tokenAdmin", "value": "" },
+    { "key": "tokenPlanner", "value": "" },
+    { "key": "tokenEngineer", "value": "" },
+    { "key": "tokenAuditor", "value": "" },
+    { "key": "sagaId", "value": "saga-pm-001" },
+    { "key": "reservationId", "value": "res-pm-001" },
+    { "key": "tBeforeGround", "value": "" },
+    { "key": "currentVersion", "value": "" }
+  ],
+  "item": [
+    {
+      "name": "0. Health Probes (9081)",
+      "item": [
+        {
+          "name": "Liveness UP",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "pm.test('status UP', () => pm.expect(pm.response.json().status).to.eql('UP'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": "{{mgmtUrl}}/actuator/health/liveness"
+          }
+        },
+        {
+          "name": "Readiness UP (db + rabbit)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "pm.test('status UP', () => pm.expect(pm.response.json().status).to.eql('UP'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": "{{mgmtUrl}}/actuator/health/readiness"
+          }
+        }
+      ]
+    },
+    {
+      "name": "1. Auth Dev Tokens (4 Roles)",
+      "item": [
+        {
+          "name": "Issue ADMIN Token",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "pm.collectionVariables.set('tokenAdmin', pm.response.json().accessToken);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"username\":\"admin-g09\",\"roles\":[\"ADMIN\"],\"scope\":\"aircraft:read aircraft:write\"}" },
+            "url": "{{baseUrl}}/api/auth/dev-token"
+          }
+        },
+        {
+          "name": "Issue FLIGHT_PLANNER Token",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "pm.collectionVariables.set('tokenPlanner', pm.response.json().accessToken);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"username\":\"planner-g09\",\"roles\":[\"FLIGHT_PLANNER\"],\"scope\":\"aircraft:read aircraft:reserve\"}" },
+            "url": "{{baseUrl}}/api/auth/dev-token"
+          }
+        },
+        {
+          "name": "Issue MAINTENANCE_ENGINEER Token",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "pm.collectionVariables.set('tokenEngineer', pm.response.json().accessToken);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"username\":\"engineer-g09\",\"roles\":[\"MAINTENANCE_ENGINEER\"],\"scope\":\"aircraft:read maintenance:write\"}" },
+            "url": "{{baseUrl}}/api/auth/dev-token"
+          }
+        },
+        {
+          "name": "Issue AUDITOR Token",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "pm.collectionVariables.set('tokenAuditor', pm.response.json().accessToken);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"username\":\"auditor-g09\",\"roles\":[\"AUDITOR\"],\"scope\":\"aircraft:read\"}" },
+            "url": "{{baseUrl}}/api/auth/dev-token"
+          }
+        }
+      ]
+    },
+    {
+      "name": "2. Segurança & RBAC",
+      "item": [
+        {
+          "name": "GET state sem JWT -> 401",
+          "event": [
+            { "listen": "test", "script": { "exec": ["pm.test('HTTP 401', () => pm.response.to.have.status(401));"] } }
+          ],
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v3/aircraft/{{aircraftId}}/state"
+          }
+        },
+        {
+          "name": "AUDITOR lê /events -> 200",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Array de eventos', () => pm.expect(pm.response.json()).to.be.an('array'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{tokenAuditor}}" }],
+            "url": "{{baseUrl}}/api/v3/aircraft/{{aircraftId}}/events"
+          }
+        },
+        {
+          "name": "AUDITOR tenta reservar -> 403",
+          "event": [
+            { "listen": "test", "script": { "exec": ["pm.test('HTTP 403', () => pm.response.to.have.status(403));"] } }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{tokenAuditor}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\"flightId\":\"TP999\",\"startTime\":\"2027-01-10T10:00:00Z\",\"endTime\":\"2027-01-10T12:00:00Z\"}" },
+            "url": "{{baseUrl}}/api/v3/aircraft/{{aircraftId}}/reservations"
+          }
+        },
+        {
+          "name": "FLIGHT_PLANNER tenta rebuild -> 403",
+          "event": [
+            { "listen": "test", "script": { "exec": ["pm.test('HTTP 403', () => pm.response.to.have.status(403));"] } }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{tokenPlanner}}" }],
+            "url": "{{baseUrl}}/api/v3/admin/projections/rebuild"
+          }
+        }
+      ]
+    },
+    {
+      "name": "3. Saga T3 (Turnaround 38 vs 39 min + Compensação)",
+      "item": [
+        {
+          "name": "Reserva base (10:00-12:00) -> 201 RESERVED",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "exec": [
+                  "const run = Date.now();",
+                  "pm.collectionVariables.set('sagaId', 'saga-pm-' + run);",
+                  "pm.collectionVariables.set('reservationId', 'res-pm-' + run);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('HTTP 201', () => pm.response.to.have.status(201));",
+                  "pm.test('RESERVED', () => pm.expect(pm.response.json().status).to.eql('RESERVED'));",
+                  "pm.test('Tem aggregateVersion', () => pm.expect(pm.response.json().aggregateVersion).to.be.a('number'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{tokenPlanner}}" },
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "X-Saga-Id", "value": "{{sagaId}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"sagaId\":\"{{sagaId}}\",\"reservationId\":\"{{reservationId}}\",\"flightId\":\"TP100\",\"startTime\":\"2027-02-01T10:00:00Z\",\"endTime\":\"2027-02-01T12:00:00Z\"}"
+            },
+            "url": "{{baseUrl}}/api/v3/aircraft/{{aircraftId}}/reservations"
+          }
+        },
+        {
+          "name": "Turnaround 38 min (12:38) -> 409 INSUFFICIENT_TURNAROUND",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('HTTP 409', () => pm.response.to.have.status(409));",
+                  "pm.test('INSUFFICIENT_TURNAROUND', () => pm.expect(pm.response.json().reasonCode).to.eql('INSUFFICIENT_TURNAROUND'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{tokenPlanner}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"sagaId\":\"saga-38-pm\",\"reservationId\":\"res-38-pm\",\"flightId\":\"TP101\",\"startTime\":\"2027-02-01T12:38:00Z\",\"endTime\":\"2027-02-01T14:00:00Z\"}"
+            },
+            "url": "{{baseUrl}}/api/v3/aircraft/{{aircraftId}}/reservations"
+          }
+        },
+        {
+          "name": "Turnaround 39 min (12:39) -> 201 RESERVED",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "exec": [
+                  "pm.collectionVariables.set('reservationId39', 'res-39-pm-' + Date.now());"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('HTTP 201', () => pm.response.to.have.status(201));",
+                  "pm.test('RESERVED', () => pm.expect(pm.response.json().status).to.eql('RESERVED'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{tokenPlanner}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"sagaId\":\"saga-39-pm\",\"reservationId\":\"{{reservationId39}}\",\"flightId\":\"TP102\",\"startTime\":\"2027-02-01T12:39:00Z\",\"endTime\":\"2027-02-01T14:00:00Z\"}"
+            },
+            "url": "{{baseUrl}}/api/v3/aircraft/{{aircraftId}}/reservations"
+          }
+        },
+        {
+          "name": "Compensação: Libertar reserva base -> 200 RELEASED",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "pm.test('RELEASED', () => pm.expect(pm.response.json().status).to.eql('RELEASED'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{tokenPlanner}}" },
+              { "key": "X-Saga-Id", "value": "{{sagaId}}" }
+            ],
+            "url": "{{baseUrl}}/api/v3/aircraft/{{aircraftId}}/reservations/{{reservationId}}?sagaId={{sagaId}}&reason=SAGA_COMPENSATION"
+          }
+        },
+        {
+          "name": "Compensação repetida (idempotente) -> 200 ALREADY_RELEASED",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "pm.test('ALREADY_RELEASED', () => pm.expect(pm.response.json().reasonCode).to.eql('ALREADY_RELEASED'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [{ "key": "Authorization", "value": "Bearer {{tokenPlanner}}" }],
+            "url": "{{baseUrl}}/api/v3/aircraft/{{aircraftId}}/reservations/{{reservationId}}?sagaId={{sagaId}}&reason=RETRY"
+          }
+        },
+        {
+          "name": "Limpeza: Libertar reserva 39 min -> 200 RELEASED",
+          "request": {
+            "method": "DELETE",
+            "header": [{ "key": "Authorization", "value": "Bearer {{tokenPlanner}}" }],
+            "url": "{{baseUrl}}/api/v3/aircraft/{{aircraftId}}/reservations/{{reservationId39}}?sagaId=saga-39-pm&reason=TEST_CLEANUP"
+          }
+        }
+      ]
+    },
+    {
+      "name": "4. Event Sourcing (Temporal, OCC e Rebuild)",
+      "item": [
+        {
+          "name": "Guardar timestamp e versão atual",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.collectionVariables.set('tBeforeGround', body.asOf);",
+                  "pm.collectionVariables.set('currentVersion', body.version);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{tokenAuditor}}" }],
+            "url": "{{baseUrl}}/api/v3/aircraft/{{aircraftId}}/state"
+          }
+        },
+        {
+          "name": "Ground aircraft (ENGINEER) -> 200",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "pm.test('principal gravado', () => pm.expect(pm.response.json().principal).to.eql('engineer-g09'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{tokenEngineer}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\"reason\":\"UNSCHEDULED_INSPECTION\"}" },
+            "url": "{{baseUrl}}/api/v3/aircraft/{{aircraftId}}/ground"
+          }
+        },
+        {
+          "name": "OCC com expectedVersion obsoleta -> 409",
+          "event": [
+            { "listen": "test", "script": { "exec": ["pm.test('HTTP 409', () => pm.response.to.have.status(409));"] } }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{tokenEngineer}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\"notes\":\"STALE_VERSION\"}" },
+            "url": "{{baseUrl}}/api/v3/aircraft/{{aircraftId}}/return-to-service?expectedVersion={{currentVersion}}"
+          }
+        },
+        {
+          "name": "Consulta temporal (?at=tBeforeGround) -> ACTIVE",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Estava ACTIVE antes do ground', () => pm.expect(pm.response.json().status).to.eql('ACTIVE'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{tokenAuditor}}" }],
+            "url": "{{baseUrl}}/api/v3/aircraft/{{aircraftId}}/state?at={{tBeforeGround}}"
+          }
+        },
+        {
+          "name": "Return to service (ENGINEER) -> 200",
+          "event": [
+            { "listen": "test", "script": { "exec": ["pm.test('HTTP 200', () => pm.response.to.have.status(200));"] } }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{tokenEngineer}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\"notes\":\"INSPECTION_CLEARED\"}" },
+            "url": "{{baseUrl}}/api/v3/aircraft/{{aircraftId}}/return-to-service"
+          }
+        },
+        {
+          "name": "Admin Rebuild Read Models -> 200",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "pm.test('eventsReplayed presente', () => pm.expect(pm.response.json().eventsReplayed).to.be.a('number'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{tokenAdmin}}" }],
+            "url": "{{baseUrl}}/api/v3/admin/projections/rebuild"
+          }
+        }
+      ]
+    }
+  ]
+}

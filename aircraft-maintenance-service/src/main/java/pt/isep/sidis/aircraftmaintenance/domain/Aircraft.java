@@ -116,4 +116,8 @@ public class Aircraft {
     public String getFeatures() {
         return this.features;
     }
+
+    public Long getPk() { return this.pk; }
+
+    public Long getVersion() { return this.version; }
 }

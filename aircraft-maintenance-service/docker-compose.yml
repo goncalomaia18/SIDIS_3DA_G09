@@ -1,0 +1,118 @@
+  services:
+    postgres:
+      image: postgres:17-alpine
+      container_name: sidis-postgres
+      environment:
+        POSTGRES_DB: aircraft_db
+        POSTGRES_USER: ${POSTGRES_USER:-aircraft}
+        POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-aircraft}
+      ports:
+        - "5432:5432"
+      volumes:
+        - pgdata:/var/lib/postgresql/data
+      healthcheck:
+        test: [ "CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-aircraft} -d aircraft_db" ]
+        interval: 5s
+        timeout: 3s
+        retries: 10
+      networks:
+        - sidis-net
+
+    rabbitmq:
+      image: rabbitmq:4-management-alpine
+      container_name: sidis-rabbitmq
+      environment:
+        RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-sidis}
+        RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-sidis123}
+      ports:
+        - "5672:5672"
+        - "15672:15672"
+      healthcheck:
+        test: [ "CMD", "rabbitmq-diagnostics", "-q", "ping" ]
+        interval: 10s
+        timeout: 5s
+        retries: 10
+      networks:
+        - sidis-net
+
+    aircraft-maintenance-1:
+      build:
+        context: ./aircraft-maintenance-service
+        dockerfile: Dockerfile
+      image: sidis-g09/aircraft-maintenance-service:3.0.0
+      container_name: aircraft-maintenance-1
+      read_only: true
+      tmpfs:
+        - /tmp
+      volumes:
+        - ./certs:/etc/certs:ro
+        - aircraft-uploads:/app/uploads
+      environment: &aircraft-env
+        SERVER_PORT: "8081"
+        MANAGEMENT_PORT: "9081"
+        SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/aircraft_db
+        SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-aircraft}
+        SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-aircraft}
+        # Temporário até V2__legacy_schema.sql existir; depois passa DDL_AUTO=validate
+        SPRING_JPA_HIBERNATE_DDL_AUTO: ${DDL_AUTO:-update}
+        SPRING_RABBITMQ_HOST: rabbitmq
+        SPRING_RABBITMQ_PORT: "5672"
+        SPRING_RABBITMQ_USERNAME: ${RABBITMQ_USER:-sidis}
+        SPRING_RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:-sidis123}
+        SIDIS_SECURITY_JWT_MODE: ${SIDIS_SECURITY_JWT_MODE:-local}
+        SIDIS_JWT_PUBLIC_KEY: file:/etc/certs/jwt-public.pem
+        SIDIS_JWT_PRIVATE_KEY: file:/etc/certs/jwt-private.pem
+        DEV_TOKEN_ENABLED: ${DEV_TOKEN_ENABLED:-true}
+        OTLP_TRACES_ENDPOINT: ${OTLP_TRACES_ENDPOINT:-http://jaeger:4318/v1/traces}
+        OTLP_METRICS_ENABLED: "false"
+      ports:
+        - "8081:8081"
+        - "9081:9081"
+      depends_on:
+        postgres:
+          condition: service_healthy
+        rabbitmq:
+          condition: service_healthy
+      healthcheck:
+        test: [ "CMD-SHELL", "wget -qO- http://127.0.0.1:9081/actuator/health/readiness | grep -q '\"status\":\"UP\"'" ]
+        interval: 10s
+        timeout: 3s
+        start_period: 45s
+        retries: 6
+      networks:
+        - sidis-net
+
+    aircraft-maintenance-2:
+      image: sidis-g09/aircraft-maintenance-service:3.0.0
+      container_name: aircraft-maintenance-2
+      read_only: true
+      tmpfs:
+        - /tmp
+      volumes:
+        - ./certs:/etc/certs:ro
+        - aircraft-uploads:/app/uploads
+      environment:
+        <<: *aircraft-env
+        SERVER_PORT: "8082"
+      ports:
+        - "8082:8082"
+        - "9082:9081"
+      depends_on:
+        aircraft-maintenance-1:
+          condition: service_healthy
+      healthcheck:
+        test: [ "CMD-SHELL", "wget -qO- http://127.0.0.1:9081/actuator/health/readiness | grep -q '\"status\":\"UP\"'" ]
+        interval: 10s
+        timeout: 3s
+        start_period: 45s
+        retries: 6
+      networks:
+        - sidis-net
+
+  volumes:
+    pgdata:
+    aircraft-uploads:
+
+  networks:
+    sidis-net:
+      driver: bridge

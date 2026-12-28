@@ -1,17 +1,26 @@
 package pt.isep.sidis.aircraftmaintenance.application;
 
-import org.springframework.stereotype.Service;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.stereotype.Service;
 import pt.isep.sidis.aircraftmaintenance.application.dto.*;
 import pt.isep.sidis.aircraftmaintenance.domain.*;
+import pt.isep.sidis.aircraftmaintenance.events.MaintenanceRecordCreatedEvent;
+import pt.isep.sidis.aircraftmaintenance.eventsourcing.AircraftDomainEvent;
+import pt.isep.sidis.aircraftmaintenance.eventsourcing.AircraftEventStoreService;
+import pt.isep.sidis.aircraftmaintenance.eventsourcing.CurrentPrincipalProvider;
 import pt.isep.sidis.aircraftmaintenance.repositories.*;
+import org.springframework.transaction.annotation.Transactional;
+import pt.isep.sidis.aircraftmaintenance.events.MaintenanceRecordCompletedEvent;
 
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.UUID;
 import java.util.stream.Collectors;
 
 @Service
@@ -22,17 +31,27 @@ public class MaintenanceService {
     private final AircraftRepository aircraftRepository;
     private final AircraftModelRepository aircraftModelRepository;
     private final MaintenancePartRepository partRepository;
+    private final ApplicationEventPublisher applicationEventPublisher;
+    private final AircraftEventStoreService eventStoreService;
+    private final CurrentPrincipalProvider principalProvider;
 
-    public MaintenanceService(MaintenanceTemplateRepository templateRepository,
-                              MaintenanceRecordRepository recordRepository,
-                              AircraftRepository aircraftRepository,
-                              AircraftModelRepository aircraftModelRepository,
-                              MaintenancePartRepository partRepository) {
+    public MaintenanceService(
+            MaintenanceTemplateRepository templateRepository,
+            MaintenanceRecordRepository recordRepository,
+            AircraftRepository aircraftRepository,
+            AircraftModelRepository aircraftModelRepository,
+            MaintenancePartRepository partRepository,
+            ApplicationEventPublisher applicationEventPublisher,
+            AircraftEventStoreService eventStoreService,
+            CurrentPrincipalProvider principalProvider) {
         this.templateRepository = templateRepository;
         this.recordRepository = recordRepository;
         this.aircraftRepository = aircraftRepository;
         this.aircraftModelRepository = aircraftModelRepository;
         this.partRepository = partRepository;
+        this.applicationEventPublisher = applicationEventPublisher;
+        this.eventStoreService = eventStoreService;
+        this.principalProvider = principalProvider;
     }
 
     public MaintenanceTemplate createTemplate(CreateMaintenanceTemplateDTO dto) {
@@ -50,6 +69,7 @@ public class MaintenanceService {
         return templateRepository.save(template);
     }
 
+    @Transactional
     public MaintenanceRecord registerMaintenance(RegisterMaintenanceDTO dto) {
         Aircraft aircraft = aircraftRepository.findByRegistrationNumber(new RegistrationNumber(dto.registrationNumber()))
                 .orElseThrow(() -> new IllegalArgumentException("Aircraft not found with registration: " + dto.registrationNumber()));
@@ -60,7 +80,48 @@ public class MaintenanceService {
         MaintenanceRecord record = new MaintenanceRecord(
                 aircraft, template, dto.description(), dto.expectedDuration(), dto.componentCategory(), startDate, dto.cost()
         );
-        return recordRepository.save(record);
+        MaintenanceRecord saved = recordRepository.save(record);
+
+        String normalizedReg = AircraftEventStoreService.normalizeId(aircraft.getRegistrationNumber().number());
+        Instant startInstant = saved.getStartDate().toInstant(java.time.ZoneOffset.UTC);
+        Instant endInstant = startInstant.plus(java.time.Duration.ofHours(saved.getExpectedDuration()));
+        String principal = principalProvider.getCurrentPrincipal();
+        String traceId = org.slf4j.MDC.get("traceId");
+
+        eventStoreService.appendWithRetry(normalizedReg, principal, null, traceId, 5,
+                s -> new AircraftDomainEvent.MaintenanceRecorded(
+                        normalizedReg,
+                        String.valueOf(saved.getPk()),
+                        saved.getTemplate().getTemplateName(),
+                        saved.getDescription(),
+                        saved.getComponentCategory().name(),
+                        startInstant,
+                        endInstant,
+                        saved.getExpectedDuration(),
+                        saved.getCost(),
+                        saved.getStatus().name()
+                ));
+
+        applicationEventPublisher.publishEvent(
+                new MaintenanceRecordCreatedEvent(
+                        UUID.randomUUID(),
+                        saved.getPk(),
+                        aircraft.getRegistrationNumber().number(),
+                        aircraft.getAircraftModel().getModelName().name(),
+                        saved.getStatus().name(),
+                        saved.getDescription(),
+                        saved.getStartDate(),
+                        saved.getExpectedDuration(),
+                        saved.getCompletionNotes(),
+                        saved.getCost(),
+                        saved.getCompletionDate(),
+                        saved.getComponentCategory().name(),
+                        saved.getTemplate().getPk(),
+                        Instant.now()
+                )
+        );
+
+        return saved;
     }
 
     public List<MaintenanceRecord> getAircraftHistory(String registrationNumber) {
@@ -82,14 +143,35 @@ public class MaintenanceService {
                 .sum();
     }
 
-    public MaintenanceRecord completeMaintenance(Long recordId, CompleteMaintenanceDTO dto) {
+    @Transactional
+    public MaintenanceRecord completeMaintenance(
+            Long recordId,
+            CompleteMaintenanceDTO dto) {
+
         MaintenanceRecord record = recordRepository.findById(recordId)
-                .orElseThrow(() -> new IllegalArgumentException("Maintenance record not found with ID: " + recordId));
+                .orElseThrow(() -> new IllegalArgumentException(
+                        "Maintenance record not found with ID: " + recordId
+                ));
+
         record.complete(dto.completionNotes());
-        return recordRepository.save(record);
+
+        MaintenanceRecord saved = recordRepository.save(record);
+
+        applicationEventPublisher.publishEvent(
+                new MaintenanceRecordCompletedEvent(
+                        UUID.randomUUID(),
+                        saved.getPk(),
+                        saved.getAircraft().getRegistrationNumber().number(),
+                        saved.getStatus().name(),
+                        saved.getCompletionNotes(),
+                        saved.getCompletionDate(),
+                        Instant.now()
+                )
+        );
+
+        return saved;
     }
 
-    // CORRIGIDO: Aceita agora o Enum ComponentCategory diretamente, garantindo type-safety
     public Page<MaintenanceRecord> searchMaintenanceRecords(
             String registrationNumber, String fromDate, String toDate, ComponentCategory category, Pageable pageable) {
 

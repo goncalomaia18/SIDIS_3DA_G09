@@ -1,0 +1,44 @@
+groups:
+  - name: aircraft_maintenance_alerts
+    rules:
+      # [Obrigatório WP2 — este serviço] Latência HTTP p95 > 500 ms
+      - alert: HighHttpLatencyP95
+        expr: |
+          histogram_quantile(
+            0.95,
+            sum by (le, application) (rate(http_server_requests_seconds_bucket{job="aircraft-maintenance-service"}[5m]))
+          ) > 0.5
+        for: 3m
+        labels:
+          severity: warning
+          service: aircraft-maintenance-service
+        annotations:
+          summary: "Latência HTTP P95 acima de 500 ms"
+          description: "O P95 do serviço {{ $labels.application }} atingiu {{ $value | humanizeDuration }} nos últimos 5m."
+
+      # [Extra operacional] Erro HTTP 5xx > 5%
+      - alert: HighHttpErrorRate
+        expr: |
+          (
+            sum by (application) (rate(http_server_requests_seconds_count{job="aircraft-maintenance-service",status=~"5.."}[5m]))
+            /
+            clamp_min(sum by (application) (rate(http_server_requests_seconds_count{job="aircraft-maintenance-service"}[5m])), 0.001)
+          ) > 0.05
+        for: 2m
+        labels:
+          severity: critical
+          service: aircraft-maintenance-service
+        annotations:
+          summary: "Taxa de erros HTTP 5xx acima de 5%"
+          description: "O serviço {{ $labels.application }} está com taxa de erro 5xx de {{ $value | humanizePercentage }} nos últimos 5m."
+
+      # [Extra operacional] Réplica indisponível
+      - alert: ServiceReplicaDown
+        expr: up{job="aircraft-maintenance-service"} == 0
+        for: 1m
+        labels:
+          severity: critical
+          service: aircraft-maintenance-service
+        annotations:
+          summary: "Réplica {{ $labels.replica }} indisponível"
+          description: "O Prometheus não consegue fazer scrape de {{ $labels.instance }} ({{ $labels.replica }}) há mais de 1m."

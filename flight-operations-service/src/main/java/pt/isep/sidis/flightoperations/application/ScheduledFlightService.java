@@ -1,4 +1,3 @@
-
 package pt.isep.sidis.flightoperations.application;
 
 import org.springframework.stereotype.Service;
@@ -172,7 +171,7 @@ public class ScheduledFlightService {
             ScheduledFlight flight) {
 
         return new ScheduledFlightViewDTO(
-                flight.getPk(),
+                flight.getFlightUuid(),
                 flight.getRouteId(),
                 flight.getAircraftRegistrationNumber(),
                 flight.getScheduledDateTime().toString(),

@@ -1,0 +1,25 @@
+services:
+  aircraft-maintenance-1:
+    environment:
+      SPRING_PROFILES_ACTIVE: mtls
+      SERVER_PORT: "8443"
+      SSL_KEY_STORE: file:/etc/certs/server-keystore.p12
+      SSL_KEY_STORE_PASSWORD: ${CERT_STORE_PASSWORD:-changeit}
+      SSL_TRUST_STORE: file:/etc/certs/truststore.p12
+      SSL_TRUST_STORE_PASSWORD: ${CERT_STORE_PASSWORD:-changeit}
+    ports:
+      - "8443:8443"
+      - "9081:9081"
+
+  aircraft-maintenance-2:
+    environment:
+      SPRING_PROFILES_ACTIVE: mtls
+      SERVER_PORT: "8443"
+      SSL_KEY_STORE: file:/etc/certs/server-keystore.p12
+      SSL_KEY_STORE_PASSWORD: ${CERT_STORE_PASSWORD:-changeit}
+      SSL_TRUST_STORE: file:/etc/certs/truststore.p12
+      SSL_TRUST_STORE_PASSWORD: ${CERT_STORE_PASSWORD:-changeit}
+    ports:
+      - "8444:8443"
+      - "9082:9081"
+  

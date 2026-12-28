@@ -12,11 +12,13 @@ import org.springframework.hateoas.PagedModel;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
+import pt.isep.sidis.airportsroutes.application.RouteService;
+import pt.isep.sidis.airportsroutes.application.commands.RouteCommandHandler;
+import pt.isep.sidis.airportsroutes.application.queries.RouteQueryHandler;
 import pt.isep.sidis.airportsroutes.application.dto.CreateRouteDTO;
 import pt.isep.sidis.airportsroutes.application.dto.RouteHistoryDTO;
 import pt.isep.sidis.airportsroutes.application.dto.RouteViewDTO;
 import pt.isep.sidis.airportsroutes.application.dto.UpdateRouteDTO;
-import pt.isep.sidis.airportsroutes.application.RouteService;
 
 import java.util.List;
 import java.util.stream.Collectors;
@@ -29,9 +31,15 @@ import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.methodOn;
 public class RouteController {
 
     private final RouteService routeService;
+    private final RouteCommandHandler commandHandler;
+    private final RouteQueryHandler queryHandler;
 
-    public RouteController(RouteService routeService) {
+    public RouteController(RouteService routeService,
+                           RouteCommandHandler commandHandler,
+                           RouteQueryHandler queryHandler) {
         this.routeService = routeService;
+        this.commandHandler = commandHandler;
+        this.queryHandler = queryHandler;
     }
 
     // --- US110: Criar uma Rota ---
@@ -52,24 +60,50 @@ public class RouteController {
     // --- US112: Atualizar Parâmetros da Rota ---
     @PatchMapping("/{id}")
     @Operation(summary = "Updates technical parameters of an existing route")
-    public ResponseEntity<EntityModel<RouteViewDTO>> updateRoute(@PathVariable String id, @Valid @RequestBody UpdateRouteDTO dto) {
-        RouteViewDTO updated = routeService.updateRoute(id, dto);
+    public ResponseEntity<EntityModel<RouteViewDTO>> updateRoute(
+            @PathVariable String id,
+            @Valid @RequestBody UpdateRouteDTO dto) {
+
+        commandHandler.handleUpdateRoute(
+                id,
+                dto.estimatedFlightTime(),
+                dto.minimumRange(),
+                dto.minimumCapacity()
+        );
+
+        RouteViewDTO updated = routeService.getRoute(id);
+
         EntityModel<RouteViewDTO> resource = EntityModel.of(updated);
-        resource.add(linkTo(methodOn(RouteController.class).deactivateRoute(id)).withRel("deactivate-route"));
-        resource.add(linkTo(methodOn(RouteController.class).getRouteHistory(id)).withRel("route-history"));
+
+        resource.add(linkTo(methodOn(RouteController.class)
+                .deactivateRoute(id)).withRel("deactivate-route"));
+
+        resource.add(linkTo(methodOn(RouteController.class)
+                .getRouteHistory(id)).withRel("route-history"));
+
         return ResponseEntity.ok(resource);
     }
 
     // --- US112: Desativar a Rota ---
+
     @PatchMapping("/{id}/deactivate")
     @Operation(summary = "Deactivates a route")
-    public ResponseEntity<EntityModel<RouteViewDTO>> deactivateRoute(@PathVariable String id) {
-        RouteViewDTO deactivated = routeService.deactivateRoute(id);
+    public ResponseEntity<EntityModel<RouteViewDTO>> deactivateRoute(
+            @PathVariable String id) {
+
+        RouteViewDTO deactivated = commandHandler.handleDeactivateRoute(id);
+
         EntityModel<RouteViewDTO> resource = EntityModel.of(deactivated);
-        resource.add(linkTo(methodOn(RouteController.class).updateRoute(id, null)).withRel("update-route"));
-        resource.add(linkTo(methodOn(RouteController.class).getRouteHistory(id)).withRel("route-history"));
+
+        resource.add(linkTo(methodOn(RouteController.class)
+                .updateRoute(id, null)).withRel("update-route"));
+
+        resource.add(linkTo(methodOn(RouteController.class)
+                .getRouteHistory(id)).withRel("route-history"));
+
         return ResponseEntity.ok(resource);
     }
+
 
     // --- US216: Pesquisar Rotas Alternativas ---
     @GetMapping("/alternatives")
@@ -80,7 +114,6 @@ public class RouteController {
 
         List<pt.isep.sidis.airportsroutes.application.dto.AlternativeRouteDTO> alternatives = routeService.findAlternativeRoutes(originIata, destinationIata);
 
-        // Se não houver forma de chegar ao destino, devolve 204 No Content
         if (alternatives.isEmpty()) {
             return ResponseEntity.noContent().build();
         }
@@ -96,16 +129,31 @@ public class RouteController {
     }
 
     // --- US113: Ver detalhes de uma rota pelo ID ---
+
+
     @GetMapping("/{id}")
-    @Operation(summary = "Get route details by ID")
-    public ResponseEntity<EntityModel<RouteViewDTO>> getRouteById(@PathVariable String id) {
-        RouteViewDTO route = routeService.getRoute(id);
+    @Operation(summary = "Get route details by ID using CQRS Read Model")
+    public ResponseEntity<EntityModel<RouteViewDTO>> getRouteById(
+            @PathVariable String id) {
+
+        var readModel = queryHandler.handleGetRouteById(id);
+
+        RouteViewDTO route = convertReadModelToDTO(readModel);
+
         EntityModel<RouteViewDTO> resource = EntityModel.of(route);
-        resource.add(linkTo(methodOn(RouteController.class).getRouteById(id)).withSelfRel());
-        resource.add(linkTo(methodOn(RouteController.class).updateRoute(id, null)).withRel("update-route"));
-        resource.add(linkTo(methodOn(RouteController.class).getRouteHistory(id)).withRel("route-history"));
+
+        resource.add(linkTo(methodOn(RouteController.class)
+                .getRouteById(id)).withSelfRel());
+
+        resource.add(linkTo(methodOn(RouteController.class)
+                .updateRoute(id, null)).withRel("update-route"));
+
+        resource.add(linkTo(methodOn(RouteController.class)
+                .getRouteHistory(id)).withRel("route-history"));
+
         return ResponseEntity.ok(resource);
     }
+
 
     // --- US111: Ver histórico de uma rota ---
     @GetMapping("/{id}/history")
@@ -123,33 +171,45 @@ public class RouteController {
     }
 
     // --- US113: Pesquisar Rotas por Aeroporto  ---
+
     @GetMapping("/airport/{iata}")
-    @Operation(summary = "Search routes by origin airport (Paged)")
+    @Operation(summary = "Search routes by origin airport using CQRS (Paged)")
     public ResponseEntity<PagedModel<EntityModel<RouteViewDTO>>> searchRoutesByAirport(
             @PathVariable String iata,
             @PageableDefault(size = 10) Pageable pageable,
             PagedResourcesAssembler<RouteViewDTO> assembler) {
 
-        Page<RouteViewDTO> page = routeService.searchRoutes(iata, null, pageable);
-        PagedModel<EntityModel<RouteViewDTO>> pagedModel = assembler.toModel(page, this::addLinksToRoute);
+        Page<RouteViewDTO> page = queryHandler
+                .handleSearchRoutes(iata, null, pageable)
+                .map(this::convertReadModelToDTO);
+
+        PagedModel<EntityModel<RouteViewDTO>> pagedModel =
+                assembler.toModel(page, this::addLinksToRoute);
 
         return ResponseEntity.ok(pagedModel);
     }
 
+
     // --- US113 e US114: Pesquisar Rotas  ---
+
     @GetMapping
-    @Operation(summary = "Search routes by origin, destination, or both (Paged)")
+    @Operation(summary = "Search routes using CQRS Read Model (Paged)")
     public ResponseEntity<PagedModel<EntityModel<RouteViewDTO>>> searchRoutes(
             @RequestParam(required = false) String origin,
             @RequestParam(required = false) String destination,
             @PageableDefault(size = 10) Pageable pageable,
             PagedResourcesAssembler<RouteViewDTO> assembler) {
 
-        Page<RouteViewDTO> page = routeService.searchRoutes(origin, destination, pageable);
-        PagedModel<EntityModel<RouteViewDTO>> pagedModel = assembler.toModel(page, this::addLinksToRoute);
+        Page<RouteViewDTO> page = queryHandler
+                .handleSearchRoutes(origin, destination, pageable)
+                .map(this::convertReadModelToDTO);
+
+        PagedModel<EntityModel<RouteViewDTO>> pagedModel =
+                assembler.toModel(page, this::addLinksToRoute);
 
         return ResponseEntity.ok(pagedModel);
     }
+
 
     private EntityModel<RouteViewDTO> addLinksToRoute(RouteViewDTO route) {
         EntityModel<RouteViewDTO> em = EntityModel.of(route);
@@ -238,6 +298,32 @@ public class RouteController {
             @PathVariable String id) {
 
         return ResponseEntity.ok(routeService.getLocalRoute(id));
+    }
+
+    @GetMapping("/read-model/{id}")
+    @Operation(summary = "Get route directly from the local CQRS Read Model")
+    public ResponseEntity<pt.isep.sidis.airportsroutes.readmodel.RouteReadModel>
+    getRouteFromReadModel(@PathVariable String id) {
+
+        return ResponseEntity.ok(
+                queryHandler.handleGetRouteById(id)
+        );
+    }
+
+
+    private RouteViewDTO convertReadModelToDTO(
+            pt.isep.sidis.airportsroutes.readmodel.RouteReadModel readModel) {
+
+        return new RouteViewDTO(
+                readModel.getRouteId(),
+                readModel.getOriginIata(),
+                readModel.getDestinationIata(),
+                readModel.getStatus(),
+                readModel.getMinimumCapacity(),
+                readModel.getMinimumRange(),
+                readModel.getOriginAirportStatus(),
+                readModel.getDestinationAirportStatus()
+        );
     }
 
 

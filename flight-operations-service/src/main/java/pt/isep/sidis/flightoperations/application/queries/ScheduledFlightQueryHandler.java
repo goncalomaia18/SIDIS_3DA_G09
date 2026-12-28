@@ -65,7 +65,7 @@ public class ScheduledFlightQueryHandler {
                         registrationNumber.trim().toUpperCase())
                 .stream()
                 .map(flight -> new ScheduledFlightViewDTO(
-                        flight.getPk(),
+                        flight.getFlightUuid(),
                         flight.getRouteId(),
                         flight.getAircraftRegistrationNumber(),
                         flight.getScheduledDateTime().toString(),

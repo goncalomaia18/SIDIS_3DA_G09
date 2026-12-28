@@ -56,7 +56,7 @@ public class ScheduledFlightReadModelInitializer
         for (ScheduledFlight flight :
                 writeRepository.findAll()) {
 
-            if (readRepository.existsById(flight.getPk())) {
+            if (readRepository.existsById(flight.getFlightUuid())) {
                 continue;
             }
 
@@ -77,7 +77,7 @@ public class ScheduledFlightReadModelInitializer
                                     )
                                     VALUES (?, ?, ?, ?, ?)
                                     """,
-                                    flight.getPk(),
+                                    flight.getFlightUuid(),
                                     flight.getRouteId(),
                                     flight.getAircraftRegistrationNumber(),
                                     flight.getScheduledDateTime(),
@@ -92,7 +92,7 @@ public class ScheduledFlightReadModelInitializer
                 // Another replica may have inserted the same flight.
                 // The failed insertion has already been rolled back.
 
-                if (!readRepository.existsById(flight.getPk())) {
+                if (!readRepository.existsById(flight.getFlightUuid())) {
                     throw exception;
                 }
 
@@ -100,7 +100,7 @@ public class ScheduledFlightReadModelInitializer
 
                 logger.debug(
                         "Flight {} was already projected by another replica",
-                        flight.getPk());
+                        flight.getFlightUuid());
             }
         }
 
