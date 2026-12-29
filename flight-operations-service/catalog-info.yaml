@@ -1,0 +1,52 @@
+apiVersion: backstage.io/v1alpha1
+kind: Component
+metadata:
+  name: flight-operations-service
+  description: Voos e orquestrador da SAGA Schedule Flight Operation (G9)
+spec:
+  type: service
+  lifecycle: production
+  owner: team-g09
+  system: sidis-g09
+  providesApis:
+    - flight-operations-api
+  consumesApis:
+    - airports-routes-api
+    - aircraft-maintenance-api-v3
+  dependsOn:
+    - component:default/airports-routes-service
+    - component:default/aircraft-maintenance-service
+    - resource:default/flight-postgres
+    - resource:default/sidis-rabbitmq
+    - resource:default/sidis-keycloak
+---
+apiVersion: backstage.io/v1alpha1
+kind: API
+metadata:
+  name: flight-operations-api
+  description: API REST v3 (designador de voo) e v2 (deprecada)
+spec:
+  type: openapi
+  lifecycle: production
+  owner: team-g09
+  system: sidis-g09
+  definition:
+    $text: ./openapi.yaml
+---
+apiVersion: backstage.io/v1alpha1
+kind: Resource
+metadata:
+  name: flight-postgres
+spec:
+  type: database
+  owner: team-g09
+  system: sidis-g09
+---
+apiVersion: backstage.io/v1alpha1
+kind: Resource
+metadata:
+  name: sidis-keycloak
+spec:
+  type: authorization-server
+  owner: team-g09
+  system: sidis-g09

@@ -1,0 +1,38 @@
+apiVersion: backstage.io/v1alpha1
+kind: Component
+metadata:
+  name: airports-routes-service
+  description: Aeroportos, rotas, slots e participante T2 da SAGA (G9)
+spec:
+  type: service
+  lifecycle: production
+  owner: team-g09
+  system: sidis-g09
+  providesApis:
+    - airports-routes-api
+  dependsOn:
+    - resource:default/airports-postgres
+    - resource:default/sidis-rabbitmq
+    - resource:default/sidis-keycloak
+---
+apiVersion: backstage.io/v1alpha1
+kind: API
+metadata:
+  name: airports-routes-api
+  description: API REST de aeroportos e rotas
+spec:
+  type: openapi
+  lifecycle: production
+  owner: team-g09
+  system: sidis-g09
+  definition:
+    $text: ./openapi.yaml
+---
+apiVersion: backstage.io/v1alpha1
+kind: Resource
+metadata:
+  name: airports-postgres
+spec:
+  type: database
+  owner: team-g09
+  system: sidis-g09

@@ -126,7 +126,9 @@ public class SecurityConfig {
                             // Flight queries
                             .requestMatchers(
                                     HttpMethod.GET,
-                                    "/api/scheduled-flights/**"
+                                    "/api/scheduled-flights/**",
+                                    "/api/v2/scheduled-flights/**",
+                                    "/api/v3/scheduled-flights/**"
                             ).hasAnyRole(
                                     "ADMIN",
                                     "FLIGHT_PLANNER",

@@ -1,0 +1,275 @@
+openapi: 3.1.0
+info:
+  title: Flight Operations Service API
+  version: 3.0.0
+  description: 'API externa do flight-operations-service (G9). v3: designador de voo (variante A1). v2: deprecada
+    em 29-12-2026, removida a 31-12-2027 (cabeçalhos Deprecation e Sunset).'
+servers:
+  - url: http://localhost:8080
+paths:
+  /api/v3/scheduled-flights:
+    post:
+      tags:
+        - scheduled-flight-version-controller
+      operationId: scheduleV3
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateScheduledFlightDTO'
+        required: true
+      responses:
+        '202':
+          description: Accepted (SAGA iniciada)
+          content:
+            '*/*':
+              schema:
+                $ref: '#/components/schemas/FlightV3DTO'
+  /api/v2/scheduled-flights:
+    post:
+      tags:
+        - scheduled-flight-version-controller
+      operationId: scheduleV2
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateScheduledFlightDTO'
+        required: true
+      responses:
+        '202':
+          description: Accepted (SAGA iniciada)
+          content:
+            '*/*':
+              schema:
+                $ref: '#/components/schemas/ScheduledFlightViewDTO'
+          headers:
+            Deprecation:
+              schema:
+                type: string
+            Sunset:
+              schema:
+                type: string
+            Link:
+              schema:
+                type: string
+      deprecated: true
+  /api/scheduled-flights:
+    post:
+      tags:
+        - scheduled-flight-controller
+      operationId: scheduleFlight
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateScheduledFlightDTO'
+        required: true
+      responses:
+        '200':
+          description: OK
+          content:
+            '*/*':
+              schema:
+                $ref: '#/components/schemas/EntityModelScheduledFlightViewDTO'
+  /api/v3/scheduled-flights/{flightDesignator}:
+    get:
+      tags:
+        - scheduled-flight-version-controller
+      operationId: getV3
+      parameters:
+        - name: flightDesignator
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            '*/*':
+              schema:
+                $ref: '#/components/schemas/FlightV3DTO'
+  /api/v2/scheduled-flights/{id}:
+    get:
+      tags:
+        - scheduled-flight-version-controller
+      operationId: getV2
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: OK
+          content:
+            '*/*':
+              schema:
+                $ref: '#/components/schemas/ScheduledFlightViewDTO'
+          headers:
+            Deprecation:
+              schema:
+                type: string
+            Sunset:
+              schema:
+                type: string
+            Link:
+              schema:
+                type: string
+      deprecated: true
+  /api/scheduled-flights/route-utilization:
+    get:
+      tags:
+        - scheduled-flight-controller
+      operationId: getRouteUtilizationReport
+      responses:
+        '200':
+          description: OK
+          content:
+            '*/*':
+              schema:
+                type: object
+  /api/scheduled-flights/local/aircraft/{registrationNumber}:
+    get:
+      tags:
+        - scheduled-flight-controller
+      operationId: getLocalFlightsByAircraft
+      parameters:
+        - name: registrationNumber
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            '*/*':
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ScheduledFlightViewDTO'
+  /api/scheduled-flights/aircraft/{registrationNumber}:
+    get:
+      tags:
+        - scheduled-flight-controller
+      operationId: getFlightsByAircraft
+      parameters:
+        - name: registrationNumber
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            '*/*':
+              schema:
+                $ref: '#/components/schemas/CollectionModelEntityModelScheduledFlightViewDTO'
+components:
+  schemas:
+    CreateScheduledFlightDTO:
+      type: object
+      properties:
+        routeId:
+          type: string
+          minLength: 1
+        registrationNumber:
+          type: string
+          minLength: 1
+        scheduledDateTime:
+          type: string
+          minLength: 1
+      required:
+        - registrationNumber
+        - routeId
+        - scheduledDateTime
+    FlightV3DTO:
+      type: object
+      properties:
+        flightDesignator:
+          type: string
+        routeId:
+          type: string
+        registrationNumber:
+          type: string
+        scheduledDateTime:
+          type: string
+        status:
+          type: string
+    ScheduledFlightViewDTO:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        routeId:
+          type: string
+        registrationNumber:
+          type: string
+        scheduledDateTime:
+          type: string
+        status:
+          type: string
+    EntityModelScheduledFlightViewDTO:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        routeId:
+          type: string
+        registrationNumber:
+          type: string
+        scheduledDateTime:
+          type: string
+        status:
+          type: string
+        _links:
+          $ref: '#/components/schemas/Links'
+    CollectionModelEntityModelScheduledFlightViewDTO:
+      type: object
+      properties:
+        _embedded:
+          type: object
+          properties:
+            scheduledFlightViewDTOList:
+              type: array
+              items:
+                $ref: '#/components/schemas/EntityModelScheduledFlightViewDTO'
+        _links:
+          $ref: '#/components/schemas/Links'
+    Link:
+      type: object
+      properties:
+        href:
+          type: string
+        hreflang:
+          type: string
+        title:
+          type: string
+        type:
+          type: string
+        deprecation:
+          type: string
+        profile:
+          type: string
+        name:
+          type: string
+        templated:
+          type: boolean
+    Links:
+      type: object
+      additionalProperties:
+        $ref: '#/components/schemas/Link'
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+security:
+  - bearerAuth: []

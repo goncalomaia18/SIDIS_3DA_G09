@@ -1,0 +1,1034 @@
+openapi: 3.1.0
+info:
+  title: Airports & Routes Service API
+  version: 3.0.0
+  description: API externa do airports-routes-service (G9). JWT RS256 emitido pelo Keycloak (realm sidis).
+servers:
+  - url: http://localhost:8083
+paths:
+  /api/routes:
+    get:
+      tags:
+        - route-controller
+      summary: Search routes using CQRS Read Model (Paged)
+      operationId: searchRoutes
+      parameters:
+        - name: origin
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: destination
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: pageable
+          in: query
+          required: true
+          schema:
+            $ref: '#/components/schemas/Pageable'
+        - name: assembler
+          in: query
+          required: true
+          schema:
+            $ref: '#/components/schemas/PagedResourcesAssemblerRouteViewDTO'
+      responses:
+        '200':
+          description: OK
+          content:
+            '*/*':
+              schema:
+                $ref: '#/components/schemas/PagedModelEntityModelRouteViewDTO'
+    post:
+      tags:
+        - route-controller
+      summary: Creates a new flight route
+      operationId: createRoute
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateRouteDTO'
+        required: true
+      responses:
+        '200':
+          description: OK
+          content:
+            '*/*':
+              schema:
+                $ref: '#/components/schemas/EntityModelRouteViewDTO'
+  /api/airports:
+    post:
+      tags:
+        - airport-controller
+      operationId: createAirport
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegisterAirportDTO'
+        required: true
+      responses:
+        '200':
+          description: OK
+          content:
+            '*/*':
+              schema:
+                $ref: '#/components/schemas/EntityModelAirportViewDTO'
+  /api/airports/{iataCode}/certifications:
+    post:
+      tags:
+        - airport-controller
+      operationId: addCertification
+      parameters:
+        - name: iataCode
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AddCertificationDTO'
+        required: true
+      responses:
+        '200':
+          description: OK
+          content:
+            '*/*':
+              schema:
+                $ref: '#/components/schemas/EntityModelAirportViewDTO'
+  /api/airports/import:
+    post:
+      tags:
+        - airport-controller
+      operationId: importAirportsFromCsv
+      requestBody:
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                file:
+                  type: string
+                  format: binary
+              required:
+                - file
+      responses:
+        '200':
+          description: OK
+          content:
+            '*/*':
+              schema:
+                $ref: '#/components/schemas/CollectionModelEntityModelAirportViewDTO'
+  /api/v3/airports/{iataCode}/slot-capacity:
+    patch:
+      tags:
+        - airport-v-3-controller
+      operationId: configureSlotCapacity
+      parameters:
+        - name: iataCode
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConfigureSlotCapacityRequest'
+        required: true
+      responses:
+        '200':
+          description: OK
+          content:
+            '*/*':
+              schema:
+                type: object
+  /api/v3/airports/{iataCode}/curfew:
+    patch:
+      tags:
+        - airport-v-3-controller
+      operationId: configureNightCurfew
+      parameters:
+        - name: iataCode
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConfigureCurfewRequest'
+        required: true
+      responses:
+        '200':
+          description: OK
+          content:
+            '*/*':
+              schema:
+                type: object
+  /api/routes/{id}:
+    get:
+      tags:
+        - route-controller
+      summary: Get route details by ID using CQRS Read Model
+      operationId: getRouteById
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            '*/*':
+              schema:
+                $ref: '#/components/schemas/EntityModelRouteViewDTO'
+    patch:
+      tags:
+        - route-controller
+      summary: Updates technical parameters of an existing route
+      operationId: updateRoute
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateRouteDTO'
+        required: true
+      responses:
+        '200':
+          description: OK
+          content:
+            '*/*':
+              schema:
+                $ref: '#/components/schemas/EntityModelRouteViewDTO'
+  /api/routes/{id}/deactivate:
+    patch:
+      tags:
+        - route-controller
+      summary: Deactivates a route
+      operationId: deactivateRoute
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            '*/*':
+              schema:
+                $ref: '#/components/schemas/EntityModelRouteViewDTO'
+  /api/airports/{iataCode}/status:
+    patch:
+      tags:
+        - airport-controller
+      operationId: updateStatus
+      parameters:
+        - name: iataCode
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: string
+        required: true
+      responses:
+        '200':
+          description: OK
+          content:
+            '*/*':
+              schema:
+                $ref: '#/components/schemas/EntityModelAirportViewDTO'
+  /api/airports/{iataCode}/image:
+    patch:
+      tags:
+        - airport-controller
+      operationId: updateAirportImage
+      parameters:
+        - name: iataCode
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                file:
+                  type: string
+                  format: binary
+              required:
+                - file
+      responses:
+        '200':
+          description: OK
+          content:
+            '*/*':
+              schema:
+                $ref: '#/components/schemas/EntityModelAirportViewDTO'
+  /api/airports/{iataCode}/details:
+    patch:
+      tags:
+        - airport-controller
+      operationId: updateAirportDetails
+      parameters:
+        - name: iataCode
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateAirportDetailsDTO'
+        required: true
+      responses:
+        '200':
+          description: OK
+          content:
+            '*/*':
+              schema:
+                $ref: '#/components/schemas/EntityModelAirportViewDTO'
+  /api/v3/airports/{iataCode}/operational-config:
+    get:
+      tags:
+        - airport-v-3-controller
+      operationId: getOperationalConfig
+      parameters:
+        - name: iataCode
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            '*/*':
+              schema:
+                type: object
+  /api/routes/{id}/history:
+    get:
+      tags:
+        - route-controller
+      operationId: getRouteHistory
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            '*/*':
+              schema:
+                $ref: '#/components/schemas/CollectionModelEntityModelRouteHistoryDTO'
+  /api/routes/statistics/total-distance:
+    get:
+      tags:
+        - route-controller
+      operationId: getTotalDistance
+      responses:
+        '200':
+          description: OK
+          content:
+            '*/*':
+              schema:
+                $ref: '#/components/schemas/EntityModelMapStringDouble'
+  /api/routes/statistics/busiest-airports:
+    get:
+      tags:
+        - route-controller
+      operationId: getBusiestAirports
+      responses:
+        '200':
+          description: OK
+          content:
+            '*/*':
+              schema:
+                $ref: '#/components/schemas/CollectionModelEntityModelBusiestAirportDTO'
+  /api/routes/read-model/{id}:
+    get:
+      tags:
+        - route-controller
+      summary: Get route directly from the local CQRS Read Model
+      operationId: getRouteFromReadModel
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            '*/*':
+              schema:
+                $ref: '#/components/schemas/RouteReadModel'
+  /api/routes/local/{id}:
+    get:
+      tags:
+        - route-controller
+      summary: Get route from local instance only
+      operationId: getLocalRouteById
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            '*/*':
+              schema:
+                $ref: '#/components/schemas/RouteViewDTO'
+  /api/routes/involving/{iataCode}:
+    get:
+      tags:
+        - route-controller
+      summary: View all routes that depart from or arrive at a specific airport (Paged)
+      operationId: getRoutesInvolvingAirport
+      parameters:
+        - name: iataCode
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: pageable
+          in: query
+          required: true
+          schema:
+            $ref: '#/components/schemas/Pageable'
+        - name: assembler
+          in: query
+          required: true
+          schema:
+            $ref: '#/components/schemas/PagedResourcesAssemblerRouteViewDTO'
+      responses:
+        '200':
+          description: OK
+          content:
+            '*/*':
+              schema:
+                $ref: '#/components/schemas/PagedModelEntityModelRouteViewDTO'
+  /api/routes/export/geojson:
+    get:
+      tags:
+        - route-controller
+      summary: Export all routes as a GeoJSON file
+      operationId: exportGeoJson
+      responses:
+        '200':
+          description: OK
+          content:
+            application/geo+json:
+              schema:
+                type: string
+                format: byte
+  /api/routes/alternatives:
+    get:
+      tags:
+        - route-controller
+      summary: Search for alternative routes between two airports
+      operationId: getAlternativeRoutes
+      parameters:
+        - name: originIata
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: destinationIata
+          in: query
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            '*/*':
+              schema:
+                $ref: '#/components/schemas/CollectionModelEntityModelAlternativeRouteDTO'
+  /api/routes/airport/{iata}:
+    get:
+      tags:
+        - route-controller
+      summary: Search routes by origin airport using CQRS (Paged)
+      operationId: searchRoutesByAirport
+      parameters:
+        - name: iata
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: pageable
+          in: query
+          required: true
+          schema:
+            $ref: '#/components/schemas/Pageable'
+        - name: assembler
+          in: query
+          required: true
+          schema:
+            $ref: '#/components/schemas/PagedResourcesAssemblerRouteViewDTO'
+      responses:
+        '200':
+          description: OK
+          content:
+            '*/*':
+              schema:
+                $ref: '#/components/schemas/PagedModelEntityModelRouteViewDTO'
+  /api/routes/active/sorted:
+    get:
+      tags:
+        - route-controller
+      summary: List all active routes sorted by popularity or distance
+      operationId: getActiveRoutesSorted
+      parameters:
+        - name: sortBy
+          in: query
+          required: false
+          schema:
+            type: string
+            default: distance
+        - name: pageable
+          in: query
+          required: true
+          schema:
+            $ref: '#/components/schemas/Pageable'
+        - name: assembler
+          in: query
+          required: true
+          schema:
+            $ref: '#/components/schemas/PagedResourcesAssemblerRouteViewDTO'
+      responses:
+        '200':
+          description: OK
+          content:
+            '*/*':
+              schema:
+                $ref: '#/components/schemas/PagedModelEntityModelRouteViewDTO'
+  /api/airports/{iataCode}:
+    get:
+      tags:
+        - airport-controller
+      operationId: getAirport
+      parameters:
+        - name: iataCode
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            '*/*':
+              schema:
+                $ref: '#/components/schemas/EntityModelAirportViewDTO'
+  /api/airports/search:
+    get:
+      tags:
+        - airport-controller
+      operationId: searchAirports
+      parameters:
+        - name: name
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: city
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: country
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            '*/*':
+              schema:
+                $ref: '#/components/schemas/CollectionModelEntityModelAirportViewDTO'
+  /api/airports/grouped:
+    get:
+      tags:
+        - airport-controller
+      operationId: getAirportsGrouped
+      parameters:
+        - name: by
+          in: query
+          required: false
+          schema:
+            type: string
+            default: country
+      responses:
+        '200':
+          description: OK
+          content:
+            '*/*':
+              schema:
+                type: object
+components:
+  schemas:
+    CreateRouteDTO:
+      type: object
+      properties:
+        routeId:
+          type: string
+          minLength: 1
+        originIata:
+          type: string
+          maxLength: 3
+          minLength: 3
+        destinationIata:
+          type: string
+          maxLength: 3
+          minLength: 3
+        estimatedFlightTime:
+          type: integer
+          format: int32
+          minimum: 1
+        minimumRange:
+          type: number
+          format: double
+          minimum: 1
+        minimumCapacity:
+          type: integer
+          format: int32
+          minimum: 1
+      required:
+        - destinationIata
+        - estimatedFlightTime
+        - minimumCapacity
+        - minimumRange
+        - originIata
+        - routeId
+    EntityModelRouteViewDTO:
+      type: object
+      properties:
+        routeId:
+          type: string
+        originIata:
+          type: string
+        destinationIata:
+          type: string
+        status:
+          type: string
+        minimumCapacity:
+          type: integer
+          format: int32
+        minimumRange:
+          type: number
+          format: double
+        originAirportStatus:
+          type: string
+        destinationAirportStatus:
+          type: string
+        _links:
+          $ref: '#/components/schemas/Links'
+    RouteViewDTO:
+      type: object
+      properties:
+        routeId:
+          type: string
+        originIata:
+          type: string
+        destinationIata:
+          type: string
+        status:
+          type: string
+        minimumCapacity:
+          type: integer
+          format: int32
+        minimumRange:
+          type: number
+          format: double
+        originAirportStatus:
+          type: string
+        destinationAirportStatus:
+          type: string
+    FacilityDTO:
+      type: object
+      properties:
+        type:
+          type: string
+        description:
+          type: string
+    RegisterAirportDTO:
+      type: object
+      properties:
+        iataCode:
+          type: string
+        name:
+          type: string
+        city:
+          type: string
+        country:
+          type: string
+        timezone:
+          type: string
+        type:
+          type: string
+        latitude:
+          type: number
+          format: double
+        longitude:
+          type: number
+          format: double
+        runways:
+          type: array
+          items:
+            $ref: '#/components/schemas/RunwayDTO'
+        facilities:
+          type: array
+          items:
+            $ref: '#/components/schemas/FacilityDTO'
+        imageUrl:
+          type: string
+    RunwayDTO:
+      type: object
+      properties:
+        name:
+          type: string
+        length:
+          type: number
+          format: double
+        orientation:
+          type: string
+    CertificationViewDTO:
+      type: object
+      properties:
+        certificationNumber:
+          type: string
+        modelName:
+          type: string
+        expiryDate:
+          type: string
+          format: date
+    EntityModelAirportViewDTO:
+      type: object
+      properties:
+        iataCode:
+          type: string
+        name:
+          type: string
+        city:
+          type: string
+        country:
+          type: string
+        timezone:
+          type: string
+        type:
+          type: string
+        status:
+          type: string
+        runways:
+          type: array
+          items:
+            $ref: '#/components/schemas/RunwayDTO'
+        certifications:
+          type: array
+          items:
+            $ref: '#/components/schemas/CertificationViewDTO'
+        facilities:
+          type: array
+          items:
+            $ref: '#/components/schemas/FacilityDTO'
+        imageUrl:
+          type: string
+        operationalHours:
+          type: string
+        contactInformation:
+          type: string
+        _links:
+          $ref: '#/components/schemas/Links'
+    AddCertificationDTO:
+      type: object
+      properties:
+        certificationNumber:
+          type: string
+        modelName:
+          type: string
+        issueDate:
+          type: string
+          format: date
+        expiryDate:
+          type: string
+          format: date
+    CollectionModelEntityModelAirportViewDTO:
+      type: object
+      properties:
+        _embedded:
+          type: object
+          properties:
+            airportViewDTOList:
+              type: array
+              items:
+                $ref: '#/components/schemas/EntityModelAirportViewDTO'
+        _links:
+          $ref: '#/components/schemas/Links'
+    ConfigureSlotCapacityRequest:
+      type: object
+      properties:
+        hourlySlotCapacity:
+          type: integer
+          format: int32
+    ConfigureCurfewRequest:
+      type: object
+      properties:
+        curfewStart:
+          type: string
+        curfewEnd:
+          type: string
+    UpdateRouteDTO:
+      type: object
+      properties:
+        originIata:
+          type: string
+        destinationIata:
+          type: string
+        distanceKm:
+          type: number
+          format: double
+          minimum: 1
+        estimatedFlightTime:
+          type: integer
+          format: int32
+          minimum: 1
+        minimumRange:
+          type: number
+          format: double
+          minimum: 1
+        minimumCapacity:
+          type: integer
+          format: int32
+          minimum: 1
+    UpdateAirportDetailsDTO:
+      type: object
+      properties:
+        operationalHours:
+          type: string
+          maxLength: 100
+          minLength: 0
+        contactInformation:
+          type: string
+          maxLength: 200
+          minLength: 0
+    Pageable:
+      type: object
+      properties:
+        page:
+          type: integer
+          format: int32
+          minimum: 0
+        size:
+          type: integer
+          format: int32
+          minimum: 1
+        sort:
+          type: array
+          items:
+            type: string
+    PagedResourcesAssemblerRouteViewDTO:
+      type: object
+      properties:
+        forceFirstAndLastRels:
+          type: boolean
+          writeOnly: true
+    PageMetadata:
+      type: object
+      properties:
+        size:
+          type: integer
+          format: int64
+        totalElements:
+          type: integer
+          format: int64
+        totalPages:
+          type: integer
+          format: int64
+        number:
+          type: integer
+          format: int64
+    PagedModelEntityModelRouteViewDTO:
+      type: object
+      properties:
+        _embedded:
+          type: object
+          properties:
+            routeViewDTOList:
+              type: array
+              items:
+                $ref: '#/components/schemas/EntityModelRouteViewDTO'
+        _links:
+          $ref: '#/components/schemas/Links'
+        page:
+          $ref: '#/components/schemas/PageMetadata'
+    CollectionModelEntityModelRouteHistoryDTO:
+      type: object
+      properties:
+        _embedded:
+          type: object
+          properties:
+            routeHistoryDTOList:
+              type: array
+              items:
+                $ref: '#/components/schemas/EntityModelRouteHistoryDTO'
+        _links:
+          $ref: '#/components/schemas/Links'
+    EntityModelRouteHistoryDTO:
+      type: object
+      properties:
+        routeId:
+          type: string
+        action:
+          type: string
+        startDate:
+          type: string
+          format: date-time
+        endDate:
+          type: string
+          format: date-time
+        _links:
+          $ref: '#/components/schemas/Links'
+    EntityModelMapStringDouble:
+      type: object
+      properties:
+        _links:
+          $ref: '#/components/schemas/Links'
+    CollectionModelEntityModelBusiestAirportDTO:
+      type: object
+      properties:
+        _embedded:
+          type: object
+          properties:
+            busiestAirportDTOList:
+              type: array
+              items:
+                $ref: '#/components/schemas/EntityModelBusiestAirportDTO'
+        _links:
+          $ref: '#/components/schemas/Links'
+    EntityModelBusiestAirportDTO:
+      type: object
+      properties:
+        iataCode:
+          type: string
+        name:
+          type: string
+        routeCount:
+          type: integer
+          format: int64
+        _links:
+          $ref: '#/components/schemas/Links'
+    RouteReadModel:
+      type: object
+      properties:
+        routeId:
+          type: string
+        originIata:
+          type: string
+        destinationIata:
+          type: string
+        estimatedFlightTime:
+          type: integer
+          format: int32
+        minimumRange:
+          type: number
+          format: double
+        minimumCapacity:
+          type: integer
+          format: int32
+        status:
+          type: string
+        originAirportStatus:
+          type: string
+        destinationAirportStatus:
+          type: string
+    CollectionModelEntityModelAlternativeRouteDTO:
+      type: object
+      properties:
+        _embedded:
+          type: object
+          properties:
+            alternativeRouteDTOList:
+              type: array
+              items:
+                $ref: '#/components/schemas/EntityModelAlternativeRouteDTO'
+        _links:
+          $ref: '#/components/schemas/Links'
+    EntityModelAlternativeRouteDTO:
+      type: object
+      properties:
+        legs:
+          type: array
+          items:
+            $ref: '#/components/schemas/RouteViewDTO'
+        totalEstimatedFlightTime:
+          type: integer
+          format: int32
+        totalDistance:
+          type: number
+          format: double
+        _links:
+          $ref: '#/components/schemas/Links'
+    Link:
+      type: object
+      properties:
+        href:
+          type: string
+        hreflang:
+          type: string
+        title:
+          type: string
+        type:
+          type: string
+        deprecation:
+          type: string
+        profile:
+          type: string
+        name:
+          type: string
+        templated:
+          type: boolean
+    Links:
+      type: object
+      additionalProperties:
+        $ref: '#/components/schemas/Link'
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+security:
+  - bearerAuth: []
