@@ -14,11 +14,10 @@ import org.springframework.security.oauth2.client.OAuth2AuthorizedClient;
 import org.springframework.security.oauth2.client.OAuth2AuthorizedClientManager;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
-import org.springframework.web.client.RestClientException;
 import org.springframework.web.server.ResponseStatusException;
 import pt.isep.sidis.airportsroutes.application.dto.RouteViewDTO;
+import pt.isep.sidis.airportsroutes.resilience.ExternalCallResilience;
 
-import java.time.Duration;
 import java.util.Arrays;
 import java.util.List;
 
@@ -28,12 +27,15 @@ public class RoutePeerClient {
     private static final Logger log = LoggerFactory.getLogger(RoutePeerClient.class);
 
     private final RestClient restClient;
+    private final ExternalCallResilience resilience;
     private final List<String> peers;
 
     public RoutePeerClient(
             @Value("${airports.routes.peers:}") String peersConfig,
             ObjectProvider<OAuth2AuthorizedClientManager> authorizedClientManagerProvider,
-            @Value("${airports.routes.oauth2.client-registration-id:keycloak}") String clientRegistrationId) {
+            @Value("${airports.routes.oauth2.client-registration-id:keycloak}") String clientRegistrationId,
+            RestClient.Builder restClientBuilder,
+            ExternalCallResilience resilience) {
 
         this.peers = Arrays.stream(peersConfig.split(","))
                 .map(String::trim)
@@ -42,10 +44,11 @@ public class RoutePeerClient {
                 .toList();
 
         SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
-        factory.setConnectTimeout(Duration.ofSeconds(2));
-        factory.setReadTimeout(Duration.ofSeconds(3));
+        this.resilience = resilience;
+        factory.setConnectTimeout(resilience.timeout());
+        factory.setReadTimeout(resilience.timeout());
 
-        RestClient.Builder builder = RestClient.builder().requestFactory(factory);
+        RestClient.Builder builder = restClientBuilder.requestFactory(factory);
 
         OAuth2AuthorizedClientManager clientManager = authorizedClientManagerProvider.getIfAvailable();
         if (clientManager != null) {
@@ -81,54 +84,42 @@ public class RoutePeerClient {
     public RouteViewDTO findRouteOnPeers(String routeId) {
         boolean unavailablePeer = false;
 
-        for (String peer : peers) {
-            for (int attempt = 1; attempt <= 2; attempt++) {
-                try {
-                    RouteViewDTO route = restClient.get()
+        for (int i = 0; i < peers.size(); i++) {
+            String peer = peers.get(i);
+            try {
+                RouteViewDTO route = resilience.execute("route-peer-" + i, () -> {
+                    RouteViewDTO result = restClient.get()
                             .uri(peer + "/api/routes/local/{id}", routeId)
                             .retrieve()
-                            .onStatus(
-                                    status -> status.value() == 404,
-                                    (request, response) -> {
-                                        throw new ResponseStatusException(HttpStatus.NOT_FOUND);
-                                    }
-                            )
-                            .onStatus(
-                                    HttpStatusCode::isError,
-                                    (request, response) -> {
-                                        throw new IllegalStateException(
-                                                "Peer returned HTTP " + response.getStatusCode()
-                                        );
-                                    }
-                            )
+                            .onStatus(status -> status.value() == 404, (request, response) -> {
+                                throw new PeerNotFoundException();
+                            })
+                            .onStatus(HttpStatusCode::isError, (request, response) -> {
+                                throw new IllegalStateException("Peer returned HTTP " + response.getStatusCode());
+                            })
                             .body(RouteViewDTO.class);
-
-                    if (route != null) {
-                        log.info("Route {} found on peer {}", routeId, peer);
-                        return route;
+                    if (result == null) {
+                        throw new IllegalStateException("Route peer returned an empty response");
                     }
-                    break;
-
-                } catch (ResponseStatusException e) {
-                    if (e.getStatusCode().value() == 404) {
-                        break;
-                    }
-                    throw e;
-
-                } catch (RestClientException | IllegalStateException e) {
-                    unavailablePeer = true;
-                    log.warn("Peer {} failed (attempt {}): {}", peer, attempt, e.getMessage());
-                }
+                    return result;
+                });
+                log.info("Route {} found on peer {}", routeId, peer);
+                return route;
+            } catch (PeerNotFoundException notFound) {
+                // Do not retry a valid 404 or count it as a circuit-breaker failure.
+            } catch (RuntimeException error) {
+                unavailablePeer = true;
+                log.warn("Peer {} unavailable: {}", peer, error.getMessage());
             }
         }
 
         if (unavailablePeer) {
-            throw new ResponseStatusException(
-                    HttpStatus.SERVICE_UNAVAILABLE,
-                    "One or more route peers are unavailable"
-            );
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
+                    "One or more route peers are unavailable");
         }
-
         throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Route not found: " + routeId);
+    }
+
+    private static class PeerNotFoundException extends IllegalArgumentException {
     }
 }

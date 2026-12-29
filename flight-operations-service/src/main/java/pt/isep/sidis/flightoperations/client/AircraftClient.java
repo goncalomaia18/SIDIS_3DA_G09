@@ -11,19 +11,20 @@ import org.springframework.http.HttpStatusCode;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
-import org.springframework.web.client.RestClientException;
 import org.springframework.web.server.ResponseStatusException;
 
+import pt.isep.sidis.flightoperations.resilience.ExternalCallResilience;
 import pt.isep.sidis.flightoperations.application.dto.AircraftResponseDTO;
 
-import java.time.Duration;
 import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 
 @Component
 public class AircraftClient {
 
     private final RestClient restClient;
+    private final ExternalCallResilience resilience;
     private final List<String> serviceUrls;
 
     public AircraftClient(
@@ -41,7 +42,8 @@ public class AircraftClient {
             @Value("${services.aircraft-maintenance.oauth-registration-id:flight-peer}")
             String registrationId,
             ObjectProvider<OAuth2AuthorizedClientManager> managerProvider,
-            RestClient.Builder restClientBuilder) {
+            RestClient.Builder restClientBuilder,
+            ExternalCallResilience resilience) {
 
         this.serviceUrls = Arrays.stream(urls.split(","))
                 .map(String::trim)
@@ -52,8 +54,9 @@ public class AircraftClient {
         SimpleClientHttpRequestFactory factory =
                 new SimpleClientHttpRequestFactory();
 
-        factory.setConnectTimeout(Duration.ofSeconds(2));
-        factory.setReadTimeout(Duration.ofSeconds(3));
+        this.resilience = resilience;
+        factory.setConnectTimeout(resilience.timeout());
+        factory.setReadTimeout(resilience.timeout());
 
         RestClient.Builder builder = restClientBuilder.requestFactory(factory);
         if (oauthEnabled) {
@@ -84,74 +87,33 @@ public class AircraftClient {
     public AircraftResponseDTO getAircraftByRegistrationNumber(
             String registrationNumber) {
 
-        boolean receivedNotFound = false;
-
-        for (String serviceUrl : serviceUrls) {
-
-            for (int attempt = 1; attempt <= 2; attempt++) {
-
-                try {
-                    AircraftResponseDTO aircraft = restClient.get()
-                            .uri(
-                                    serviceUrl
-                                            + "/api/aircraft-models/instances/{registrationNumber}",
-                                    registrationNumber
-                            )
-                            .retrieve()
-                            .onStatus(
-                                    status -> status.value() == 404,
-                                    (request, response) -> {
-                                        throw new IllegalArgumentException(
-                                                "Aircraft not found: "
-                                                        + registrationNumber
-                                        );
-                                    }
-                            )
-                            .onStatus(
-                                    HttpStatusCode::isError,
-                                    (request, response) -> {
-                                        throw new IllegalStateException(
-                                                "Aircraft & Maintenance returned HTTP "
-                                                        + response.getStatusCode()
-                                        );
-                                    }
-                            )
-                            .body(AircraftResponseDTO.class);
-
-                    if (aircraft != null) {
-                        System.out.println(
-                                "Aircraft " + registrationNumber
-                                        + " retrieved from " + serviceUrl
-                        );
-                        return aircraft;
-                    }
-
-                    break;
-
-                } catch (IllegalArgumentException e) {
-                    receivedNotFound = true;
-                    break;
-
-                } catch (RestClientException | IllegalStateException e) {
-                    System.err.println(
-                            "Aircraft & Maintenance " + serviceUrl
-                                    + " failed (attempt " + attempt
-                                    + "): " + e.getMessage()
-                    );
+        AtomicInteger attempt = new AtomicInteger();
+        try {
+            return resilience.execute("aircraft-maintenance", () -> {
+                if (serviceUrls.isEmpty()) {
+                    throw new IllegalStateException("No Aircraft & Maintenance URL configured");
                 }
-            }
+                String serviceUrl = serviceUrls.get(attempt.getAndIncrement() % serviceUrls.size());
+                AircraftResponseDTO aircraft = restClient.get()
+                        .uri(serviceUrl + "/api/aircraft-models/instances/{registrationNumber}", registrationNumber)
+                        .retrieve()
+                        .onStatus(status -> status.value() == 404, (request, response) -> {
+                            throw new IllegalArgumentException("Aircraft not found: " + registrationNumber);
+                        })
+                        .onStatus(HttpStatusCode::isError, (request, response) -> {
+                            throw new IllegalStateException("Aircraft & Maintenance returned HTTP " + response.getStatusCode());
+                        })
+                        .body(AircraftResponseDTO.class);
+                if (aircraft == null) {
+                    throw new IllegalStateException("Aircraft & Maintenance returned an empty response");
+                }
+                return aircraft;
+            });
+        } catch (IllegalArgumentException error) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Aircraft not found: " + registrationNumber, error);
+        } catch (RuntimeException error) {
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
+                    "Aircraft & Maintenance is unavailable", error);
         }
-
-        if (receivedNotFound) {
-            throw new ResponseStatusException(
-                    HttpStatus.NOT_FOUND,
-                    "Aircraft not found: " + registrationNumber
-            );
-        }
-
-        throw new ResponseStatusException(
-                HttpStatus.SERVICE_UNAVAILABLE,
-                "All Aircraft & Maintenance instances are unavailable"
-        );
     }
 }
