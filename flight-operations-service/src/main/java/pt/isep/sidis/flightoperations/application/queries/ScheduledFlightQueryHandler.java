@@ -60,6 +60,19 @@ public class ScheduledFlightQueryHandler {
         }
 
         // Query-side graceful degradation: use the write model if read peers fail.
+        return getFlightsFromWriteModel(registrationNumber);
+    }
+
+    /**
+     * Persistent local CQRS projection (with local write-model fallback).
+     * No additional remote calls are needed while Airports & Routes is down.
+     */
+    public List<ScheduledFlightViewDTO> getCachedFlightsByAircraft(String registrationNumber) {
+        List<ScheduledFlightViewDTO> local = getLocalFlightsByAircraft(registrationNumber);
+        return local.isEmpty() ? getFlightsFromWriteModel(registrationNumber) : local;
+    }
+
+    private List<ScheduledFlightViewDTO> getFlightsFromWriteModel(String registrationNumber) {
         return writeRepository
                 .findByAircraftRegistrationNumber(
                         registrationNumber.trim().toUpperCase())
