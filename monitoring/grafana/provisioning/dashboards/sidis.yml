@@ -1,0 +1,7 @@
+apiVersion: 1
+providers:
+  - name: sidis
+    folder: SIDIS
+    type: file
+    options:
+      path: /var/lib/grafana/dashboards

@@ -1,0 +1,93 @@
+name: CI/CD
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        service: [flight-operations-service, airports-routes-service, aircraft-maintenance-service]
+    services:
+      postgres:
+        image: postgres:17
+        env: { POSTGRES_DB: aircraft_db, POSTGRES_USER: aircraft, POSTGRES_PASSWORD: ci-only }
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U aircraft -d aircraft_db" --health-interval 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "21", cache: maven }
+      - name: Chaves temporarias para os testes
+        run: |
+          mkdir -p certs
+          openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out certs/jwt-private.pem
+          openssl pkey -in certs/jwt-private.pem -pubout -out certs/jwt-public.pem
+      - name: Build e testes
+        working-directory: ${{ matrix.service }}
+        run: |
+          if [ "${{ matrix.service }}" = "aircraft-maintenance-service" ]; then export SPRING_DATASOURCE_PASSWORD=ci-only; fi
+          mvn -B verify
+
+  images:
+    needs: test
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        service: [flight-operations-service, airports-routes-service, aircraft-maintenance-service]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Construir e publicar no GHCR
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          image="ghcr.io/${GITHUB_REPOSITORY,,}/${{ matrix.service }}"
+          docker build -t "$image:${GITHUB_SHA}" -t "$image:latest" "${{ matrix.service }}"
+          docker push --all-tags "$image"
+
+  postman:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Arrancar o sistema
+        shell: pwsh
+        run: |
+          function global:Read-Host { 'admin' }
+          ./setup-local.ps1
+      - name: Postman (Newman)
+        run: |
+          npx --yes newman run postman/sidis-wp4-seguranca.postman_collection.json \
+            --env-var adminPassword=admin --env-var plannerPassword=admin
+
+  deploy:
+    needs: [images, postman]
+    runs-on: ubuntu-latest
+    env:
+      TEMP: /tmp
+    steps:
+      - uses: actions/checkout@v4
+      - name: Cluster Kubernetes (kind)
+        run: |
+          kind create cluster --wait 120s
+          kubectl config rename-context kind-kind docker-desktop
+      - name: Imagens para o cluster
+        run: |
+          pwsh ./init-env.ps1
+          mkdir -p monitoring/secrets && openssl rand -hex 16 | tr -d '\n' > monitoring/secrets/prometheus-client-secret
+          for s in flight-blue flight-green airports-routes aircraft-maintenance; do
+            docker compose -f docker-compose.assignment3.yml build $s
+            kind load docker-image sidis_3da_g09-$s:latest
+          done
+          mkdir -p "$HOME/sidis-private" && chmod 777 "$HOME/sidis-private"
+      - name: Instalar de raiz
+        shell: pwsh
+        run: |
+          function global:Read-Host { 'admin' }
+          ./scripts/install-k8s.ps1
+          kubectl -n sidis-g09 get pods
