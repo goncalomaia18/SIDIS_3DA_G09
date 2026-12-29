@@ -1,17 +1,36 @@
+rule_files:
+  - /etc/prometheus/alerts.yml
+
 global:
   scrape_interval: 15s
 
 scrape_configs:
   - job_name: "flight-operations"
-
     metrics_path: "/actuator/prometheus"
-
     oauth2:
       client_id: "sidis-prometheus"
       client_secret_file: "/run/secrets/prometheus_client_secret"
       token_url: "http://keycloak:8080/realms/sidis/protocol/openid-connect/token"
-
     static_configs:
-      - targets:
-          - "flight-blue:8080"
-          - "flight-green:8080"
+      - targets: ["flight-blue:8080", "flight-green:8080"]
+
+  - job_name: "airports-routes"
+    oauth2:
+      client_id: "sidis-prometheus"
+      client_secret_file: "/run/secrets/prometheus_client_secret"
+      token_url: "http://keycloak:8080/realms/sidis/protocol/openid-connect/token"
+    metrics_path: "/actuator/prometheus"
+    static_configs:
+      - targets: ["airports-routes:8083"]
+
+  - job_name: "aircraft-maintenance"
+    metrics_path: "/actuator/prometheus"
+    static_configs:
+      - targets: ["aircraft-maintenance:9081"]
+
+  - job_name: "rabbitmq"
+    metrics_path: "/metrics/detailed"
+    params:
+      family: ["queue_coarse_metrics"]
+    static_configs:
+      - targets: ["rabbitmq:15692"]

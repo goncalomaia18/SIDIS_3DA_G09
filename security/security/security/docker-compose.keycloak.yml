@@ -4,9 +4,9 @@ services:
     container_name: sidis-keycloak
     command: start-dev --import-realm
     environment:
-      KEYCLOAK_ADMIN: admin
-      KEYCLOAK_ADMIN_PASSWORD: admin
-      KC_HTTP_PORT: 8090
+      KEYCLOAK_ISSUER_URI: http://localhost:8090/realms/sidis
+      KEYCLOAK_JWK_URI: http://host.docker.internal:8090/realms/sidis/protocol/openid-connect/certs
+      KEYCLOAK_TOKEN_URI: http://host.docker.internal:8090/realms/sidis/protocol/openid-connect/token
     ports:
       - "8090:8090"
     volumes:

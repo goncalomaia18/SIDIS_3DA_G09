@@ -1,0 +1,111 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: flight-operations-config
+  namespace: sidis
+data:
+  SERVER_PORT: "8080"
+  MANAGEMENT_ENDPOINT_HEALTH_PROBES_ENABLED: "true"
+  SPRING_RABBITMQ_HOST: rabbitmq
+  SPRING_RABBITMQ_PORT: "5671"
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: flight-operations-secret
+  namespace: sidis
+type: Opaque
+stringData:
+  SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/flights_db
+  SPRING_DATASOURCE_USERNAME: sidis_user
+  SPRING_DATASOURCE_PASSWORD: CHANGE_ME_DB_PASSWORD
+  SPRING_RABBITMQ_USERNAME: sidis_mq
+  SPRING_RABBITMQ_PASSWORD: CHANGE_ME_MQ_PASSWORD
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: flight-operations-service
+  namespace: sidis
+  labels:
+    app: flight-operations-service
+spec:
+  replicas: 2
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      app: flight-operations-service
+  template:
+    metadata:
+      labels:
+        app: flight-operations-service
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/path: "/actuator/prometheus"
+        prometheus.io/port: "8080"
+    spec:
+      terminationGracePeriodSeconds: 45
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: flight-operations-service
+          image: ghcr.io/sidis-3da-g09/flight-operations-service:3.0.0
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8080
+          envFrom:
+            - configMapRef:
+                name: flight-operations-config
+            - secretRef:
+                name: flight-operations-secret
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          startupProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: 8080
+            periodSeconds: 10
+            failureThreshold: 18
+          livenessProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: 8080
+            periodSeconds: 15
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /actuator/health/readiness
+              port: 8080
+            periodSeconds: 10
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: "250m"
+              memory: "384Mi"
+            limits:
+              cpu: "1000m"
+              memory: "768Mi"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: flight-operations-service
+  namespace: sidis
+spec:
+  selector:
+    app: flight-operations-service
+  ports:
+    - name: http
+      port: 8080
+      targetPort: 8080

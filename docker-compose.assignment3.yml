@@ -112,6 +112,12 @@ services:
       - "127.0.0.1:16686:16686"
 
   flight-blue:
+    logging:
+      driver: fluentd
+      options:
+        fluentd-address: 127.0.0.1:24224
+        fluentd-async: "true"
+        tag: sidis.flight-blue
     build: ./flight-operations-service
     ports:
       - "8080:8080"
@@ -127,6 +133,12 @@ services:
         condition: service_started
 
   flight-green:
+    logging:
+      driver: fluentd
+      options:
+        fluentd-address: 127.0.0.1:24224
+        fluentd-async: "true"
+        tag: sidis.flight-green
     build: ./flight-operations-service
     ports:
       - "8082:8080"
@@ -142,6 +154,12 @@ services:
         condition: service_started
 
   airports-routes:
+    logging:
+      driver: fluentd
+      options:
+        fluentd-address: 127.0.0.1:24224
+        fluentd-async: "true"
+        tag: sidis.airports-routes
     build: ./airports-routes-service
     ports:
       - "8083:8083"
@@ -159,7 +177,7 @@ services:
       SPRING_RABBITMQ_SSL_ENABLED: "false"
       KEYCLOAK_ISSUER_URI: http://localhost:8090/realms/sidis
       KEYCLOAK_JWK_URI: http://keycloak:8080/realms/sidis/protocol/openid-connect/certs
-      SPRING_APPLICATION_JSON: '{"spring.security.oauth2.resourceserver.jwt.audiences":["airports-routes-api"]}'
+      SPRING_APPLICATION_JSON: '{"management.metrics.distribution.percentiles-histogram.http.server.requests":true,"spring.security.oauth2.resourceserver.jwt.audiences":["airports-routes-api"]}'
       MANAGEMENT_TRACING_EXPORT_ZIPKIN_ENABLED: "true"
       MANAGEMENT_TRACING_EXPORT_ZIPKIN_ENDPOINT: http://jaeger:9411/api/v2/spans
       MANAGEMENT_TRACING_SAMPLING_PROBABILITY: "1.0"
@@ -180,6 +198,12 @@ services:
       retries: 8
 
   aircraft-maintenance:
+    logging:
+      driver: fluentd
+      options:
+        fluentd-address: 127.0.0.1:24224
+        fluentd-async: "true"
+        tag: sidis.aircraft-maintenance
     build: ./aircraft-maintenance-service
     ports:
       - "8081:8081"
@@ -223,9 +247,37 @@ services:
       - "127.0.0.1:9090:9090"
     volumes:
       - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./monitoring/alerts.yml:/etc/prometheus/alerts.yml:ro
       - prometheus-data:/prometheus
     secrets:
       - prometheus_client_secret
+
+  grafana:
+    image: grafana/grafana:12.4.0
+    ports:
+      - "127.0.0.1:3000:3000"
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    depends_on:
+      - prometheus
+
+  loki:
+    image: grafana/loki:3.5.0
+    ports:
+      - "127.0.0.1:3100:3100"
+
+  fluent-bit:
+    image: fluent/fluent-bit:4.0.3
+    command: ["/fluent-bit/bin/fluent-bit", "-c", "/fluent-bit/etc/fluent-bit.conf"]
+    ports:
+      - "127.0.0.1:24224:24224"
+    volumes:
+      - ./monitoring/fluent-bit/fluent-bit.conf:/fluent-bit/etc/fluent-bit.conf:ro
+    depends_on:
+      - loki
 
 volumes:
   postgres-flight-data:
