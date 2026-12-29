@@ -9,11 +9,10 @@ import org.springframework.security.oauth2.client.OAuth2AuthorizedClient;
 import org.springframework.security.oauth2.client.OAuth2AuthorizedClientManager;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
-import org.springframework.web.client.RestClientException;
 
+import pt.isep.sidis.flightoperations.resilience.ExternalCallResilience;
 import pt.isep.sidis.flightoperations.application.dto.ScheduledFlightViewDTO;
 
-import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -21,6 +20,7 @@ import java.util.List;
 public class FlightPeerClient {
 
     private final RestClient restClient;
+    private final ExternalCallResilience resilience;
     private final List<String> peers;
 
     public FlightPeerClient(
@@ -30,15 +30,17 @@ public class FlightPeerClient {
             @Value("${sidis.security.peer-oauth-enabled:false}")
             boolean oauthEnabled,
             ObjectProvider<OAuth2AuthorizedClientManager> managerProvider,
-            RestClient.Builder restClientBuilder) {
+            RestClient.Builder restClientBuilder,
+            ExternalCallResilience resilience) {
 
         SimpleClientHttpRequestFactory factory =
                 new SimpleClientHttpRequestFactory();
 
-        factory.setConnectTimeout(Duration.ofSeconds(2));
-        factory.setReadTimeout(Duration.ofSeconds(3));
+        this.resilience = resilience;
+        factory.setConnectTimeout(resilience.timeout());
+        factory.setReadTimeout(resilience.timeout());
 
-        RestClient.Builder builder = RestClient.builder()
+        RestClient.Builder builder = restClientBuilder
                 .requestFactory(factory);
 
         if (oauthEnabled) {
@@ -110,55 +112,23 @@ public class FlightPeerClient {
             String registrationNumber) {
 
         for (String peer : peers) {
-
-            for (int attempt = 1; attempt <= 2; attempt++) {
-
-                try {
-
-                    ScheduledFlightViewDTO[] result =
-                            restClient.get()
-                                    .uri(
-                                            peer + "/api/scheduled-flights/local/aircraft/{registration}",
-                                            registrationNumber
-                                    )
-                                    .retrieve()
-                                    .onStatus(
-                                            HttpStatusCode::isError,
-                                            (request, response) -> {
-
-                                                throw new IllegalStateException(
-                                                        "Peer returned HTTP "
-                                                                + response.getStatusCode()
-                                                );
-                                            }
-                                    )
-                                    .body(ScheduledFlightViewDTO[].class);
-
-                    System.out.println(
-                            "Peer " + peer
-                                    + " responded successfully. Flights: "
-                                    + (result == null ? 0 : result.length)
-                    );
-
-                    if (result != null && result.length > 0) {
-
-                        return List.of(result);
-                    }
-
-                    break;
-
-                } catch (RestClientException | IllegalStateException ex) {
-
-                    System.err.println(
-                            "Peer " + peer
-                                    + " failed (attempt "
-                                    + attempt + "): "
-                                    + ex.getMessage()
-                    );
+            try {
+                ScheduledFlightViewDTO[] result = resilience.execute("flight-peer", () ->
+                        restClient.get()
+                                .uri(peer + "/api/scheduled-flights/local/aircraft/{registration}", registrationNumber)
+                                .retrieve()
+                                .onStatus(HttpStatusCode::isError, (request, response) -> {
+                                    throw new IllegalStateException("Peer returned HTTP " + response.getStatusCode());
+                                })
+                                .body(ScheduledFlightViewDTO[].class));
+                if (result != null && result.length > 0) {
+                    return List.of(result);
                 }
+            } catch (RuntimeException error) {
+                // Preserve query-side fallback to the local write model.
+                System.err.println("Peer " + peer + " unavailable: " + error.getMessage());
             }
         }
-
         return List.of();
     }
 }

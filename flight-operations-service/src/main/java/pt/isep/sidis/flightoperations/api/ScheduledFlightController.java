@@ -5,6 +5,7 @@ import jakarta.validation.Valid;
 import org.springframework.hateoas.CollectionModel;
 import org.springframework.hateoas.EntityModel;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
@@ -12,6 +13,7 @@ import pt.isep.sidis.flightoperations.application.commands.ScheduledFlightComman
 import pt.isep.sidis.flightoperations.application.queries.ScheduledFlightQueryHandler;
 import pt.isep.sidis.flightoperations.application.dto.CreateScheduledFlightDTO;
 import pt.isep.sidis.flightoperations.application.dto.ScheduledFlightViewDTO;
+import pt.isep.sidis.flightoperations.client.AirportsRoutesAvailability;
 
 import java.util.List;
 import java.security.Principal;
@@ -26,13 +28,16 @@ public class ScheduledFlightController {
 
     private final ScheduledFlightCommandHandler commandHandler;
     private final ScheduledFlightQueryHandler queryHandler;
+    private final AirportsRoutesAvailability airportsRoutesAvailability;
 
     public ScheduledFlightController(
             ScheduledFlightCommandHandler commandHandler,
-            ScheduledFlightQueryHandler queryHandler) {
+            ScheduledFlightQueryHandler queryHandler,
+            AirportsRoutesAvailability airportsRoutesAvailability) {
 
         this.commandHandler = commandHandler;
         this.queryHandler = queryHandler;
+        this.airportsRoutesAvailability = airportsRoutesAvailability;
     }
 
     @PostMapping
@@ -62,11 +67,14 @@ public class ScheduledFlightController {
     public ResponseEntity<CollectionModel<EntityModel<ScheduledFlightViewDTO>>>
     getFlightsByAircraft(@PathVariable String registrationNumber) {
 
-        List<ScheduledFlightViewDTO> flights =
-                queryHandler.getScheduledFlightsByAircraft(registrationNumber);
+        boolean stale = !airportsRoutesAvailability.isAvailable();
+        HttpHeaders freshness = freshnessHeaders(stale);
+        List<ScheduledFlightViewDTO> flights = stale
+                ? queryHandler.getCachedFlightsByAircraft(registrationNumber)
+                : queryHandler.getScheduledFlightsByAircraft(registrationNumber);
 
         if (flights.isEmpty()) {
-            return ResponseEntity.noContent().build();
+            return ResponseEntity.noContent().headers(freshness).build();
         }
 
         List<EntityModel<ScheduledFlightViewDTO>> resources =
@@ -79,7 +87,7 @@ public class ScheduledFlightController {
                         ))
                         .collect(Collectors.toList());
 
-        return ResponseEntity.ok(
+        return ResponseEntity.ok().headers(freshness).body(
                 CollectionModel.of(
                         resources,
                         linkTo(methodOn(ScheduledFlightController.class)
@@ -95,13 +103,26 @@ public class ScheduledFlightController {
     @GetMapping("/route-utilization")
     public ResponseEntity<?> getRouteUtilizationReport() {
 
+        boolean stale = !airportsRoutesAvailability.isAvailable();
+        HttpHeaders freshness = freshnessHeaders(stale);
         var report = queryHandler.getRouteUtilizationReport();
 
         if (report == null) {
-            return ResponseEntity.noContent().build();
+            return ResponseEntity.noContent().headers(freshness).build();
         }
 
-        return ResponseEntity.ok(report);
+        return ResponseEntity.ok().headers(freshness).body(report);
+    }
+
+
+    private static HttpHeaders freshnessHeaders(boolean stale) {
+        HttpHeaders headers = new HttpHeaders();
+        headers.set("X-Data-Stale", Boolean.toString(stale));
+        headers.set("X-Airports-Routes-Available", Boolean.toString(!stale));
+        if (stale) {
+            headers.set("X-Data-Source", "local-persisted-data");
+        }
+        return headers;
     }
 
     @GetMapping("/local/aircraft/{registrationNumber}")
