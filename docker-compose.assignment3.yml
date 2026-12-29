@@ -7,12 +7,12 @@ x-flight-env: &flight-env
   FLIGHT_DB_URL: jdbc:postgresql://postgres:5432/flightdb_wp1
   DB_DRIVER: org.postgresql.Driver
   DB_USERNAME: flight
-  DB_PASSWORD: flight
+  DB_PASSWORD: ${FLIGHT_DB_PASSWORD:?falta no .env}
   H2_CONSOLE_ENABLED: "false"
   RABBITMQ_HOST: rabbitmq
   RABBITMQ_PORT: 5672
   RABBITMQ_USERNAME: sidis
-  RABBITMQ_PASSWORD: sidis
+  RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?falta no .env}
   SPRING_RABBITMQ_VIRTUAL_HOST: sidis-wp1
   SIDIS_RABBITMQ_AIRCRAFT_SAGA_EXCHANGE: saga.t3.exchange
   SPRING_PROFILES_ACTIVE: jwt,service-oauth
@@ -47,7 +47,7 @@ services:
     environment:
       POSTGRES_DB: flightdb
       POSTGRES_USER: flight
-      POSTGRES_PASSWORD: flight
+      POSTGRES_PASSWORD: ${FLIGHT_DB_PASSWORD:?falta no .env}
     volumes:
       - postgres-flight-data:/var/lib/postgresql/data
     healthcheck:
@@ -61,7 +61,7 @@ services:
     environment:
       POSTGRES_DB: airports_routes_db
       POSTGRES_USER: airports
-      POSTGRES_PASSWORD: ${AIRPORTS_DB_PASSWORD:-airports-dev-only}
+      POSTGRES_PASSWORD: ${AIRPORTS_DB_PASSWORD:?falta no .env}
     volumes:
       - postgres-airports-data:/var/lib/postgresql/data
     healthcheck:
@@ -75,7 +75,7 @@ services:
     environment:
       POSTGRES_DB: aircraft_db
       POSTGRES_USER: aircraft
-      POSTGRES_PASSWORD: ${AIRCRAFT_DB_PASSWORD:-aircraft-dev-only}
+      POSTGRES_PASSWORD: ${AIRCRAFT_DB_PASSWORD:?falta no .env}
     volumes:
       - postgres-aircraft-data:/var/lib/postgresql/data
     healthcheck:
@@ -90,8 +90,9 @@ services:
       - "5673:5672"
       - "15673:15672"
     environment:
+      RABBITMQ_DEFAULT_VHOST: sidis-wp1
       RABBITMQ_DEFAULT_USER: sidis
-      RABBITMQ_DEFAULT_PASS: sidis
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?falta no .env}
 
   keycloak:
     image: quay.io/keycloak/keycloak:26.8.4
@@ -167,12 +168,12 @@ services:
       SERVER_PORT: 8083
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres-airports:5432/airports_routes_db
       SPRING_DATASOURCE_USERNAME: airports
-      SPRING_DATASOURCE_PASSWORD: ${AIRPORTS_DB_PASSWORD:-airports-dev-only}
+      SPRING_DATASOURCE_PASSWORD: ${AIRPORTS_DB_PASSWORD:?falta no .env}
       SPRING_JPA_DDL_AUTO: update
       RABBITMQ_HOST: rabbitmq
       RABBITMQ_PORT: 5672
       RABBITMQ_USERNAME: sidis
-      RABBITMQ_PASSWORD: sidis
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?falta no .env}
       SPRING_RABBITMQ_VIRTUAL_HOST: sidis-wp1
       SPRING_RABBITMQ_SSL_ENABLED: "false"
       KEYCLOAK_ISSUER_URI: http://localhost:8090/realms/sidis
@@ -213,13 +214,13 @@ services:
       MANAGEMENT_PORT: 9081
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres-aircraft:5432/aircraft_db
       SPRING_DATASOURCE_USERNAME: aircraft
-      SPRING_DATASOURCE_PASSWORD: ${AIRCRAFT_DB_PASSWORD:-aircraft-dev-only}
+      SPRING_DATASOURCE_PASSWORD: ${AIRCRAFT_DB_PASSWORD:?falta no .env}
       JPA_DDL_AUTO: update
       FLYWAY_BASELINE: "true"
       SPRING_RABBITMQ_HOST: rabbitmq
       SPRING_RABBITMQ_PORT: 5672
       SPRING_RABBITMQ_USERNAME: sidis
-      SPRING_RABBITMQ_PASSWORD: sidis
+      SPRING_RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?falta no .env}
       SPRING_RABBITMQ_VIRTUAL_HOST: sidis-wp1
       SPRING_RABBITMQ_SSL_ENABLED: "false"
       SAGA_EXCHANGE: saga.t3.exchange
@@ -257,7 +258,7 @@ services:
     ports:
       - "127.0.0.1:3000:3000"
     environment:
-      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?falta no .env}
     volumes:
       - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
       - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro

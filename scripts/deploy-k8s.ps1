@@ -245,7 +245,7 @@ function Add-Prometheus {
     $svc = Get-ServiceConfig 'prometheus'
     $config = @($svc.volumes | Where-Object { $_.target -eq '/etc/prometheus/prometheus.yml' })
     if ($config.Count -ne 1 -or -not (Test-Path -LiteralPath $config[0].source -PathType Leaf)) { throw 'Cannot locate Compose Prometheus configuration.' }
-    $configText = Get-Content -LiteralPath $config[0].source -Raw
+    $configText = [IO.File]::ReadAllText($config[0].source)
     if ($configText -match '(?im)^\s*(client_secret|password|bearer_token)\s*:') { throw 'Prometheus configuration contains inline credentials; move credentials to secrets first.' }
     Apply-Object @{apiVersion='v1';kind='ConfigMap';metadata=@{name='prometheus-config-file';namespace=$Namespace};data=@{'prometheus.yml'=$configText}}
     $vols = @(@{name='config';configMap=@{name='prometheus-config-file'}},@{name='data';persistentVolumeClaim=@{claimName='prometheus-data'}})
