@@ -10,6 +10,9 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.context.ApplicationEventPublisher;
 
+import pt.isep.sidis.flightoperations.client.AircraftClient;
+import pt.isep.sidis.flightoperations.application.dto.AircraftResponseDTO;
+import pt.isep.sidis.flightoperations.application.dto.CreateScheduledFlightDTO;
 import pt.isep.sidis.flightoperations.domain.FlightStatus;
 import pt.isep.sidis.flightoperations.domain.ScheduledFlight;
 import pt.isep.sidis.flightoperations.repositories.ScheduledFlightRepository;
@@ -33,6 +36,7 @@ class ScheduleFlightSagaOrchestratorTest {
     private SagaInstance saga;
     private ScheduledFlight flight;
     private ObjectMapper objectMapper;
+    private AircraftClient aircraftClient;
 
     @BeforeEach
     void setUp() {
@@ -48,6 +52,7 @@ class ScheduleFlightSagaOrchestratorTest {
 
         objectMapper = new ObjectMapper();
         objectMapper.registerModule(new JavaTimeModule());
+        aircraftClient = mock(AircraftClient.class);
 
         orchestrator = new ScheduleFlightSagaOrchestrator(
                 flightRepository,
@@ -55,7 +60,8 @@ class ScheduleFlightSagaOrchestratorTest {
                 outboxRepository,
                 objectMapper,
                 new SimpleMeterRegistry(),
-                mock(ApplicationEventPublisher.class));
+                mock(ApplicationEventPublisher.class),
+                aircraftClient);
 
         UUID flightId = UUID.randomUUID();
 
@@ -105,6 +111,43 @@ class ScheduleFlightSagaOrchestratorTest {
 
         when(flightRepository.findByFlightUuid(flightId))
                 .thenReturn(Optional.of(flight));
+    }
+
+    @Test
+    void startPublishesT2WireContractWithActualAircraftModel() throws Exception {
+        LocalDateTime departure = LocalDateTime.now(java.time.ZoneOffset.UTC).plusDays(2);
+        when(aircraftClient.getAircraftByRegistrationNumber("CS-TPA"))
+                .thenReturn(new AircraftResponseDTO("CS-TPA", "A320neo", null,
+                        180, "ACTIVE", null, null, null));
+        when(flightRepository.saveAndFlush(any(ScheduledFlight.class)))
+                .thenAnswer(invocation -> invocation.getArgument(0));
+        when(sagaRepository.saveAndFlush(any(SagaInstance.class)))
+                .thenAnswer(invocation -> invocation.getArgument(0));
+        var result = orchestrator.start(new CreateScheduledFlightDTO(
+                "RT-OPOLIS", "CS-TPA", departure.toString()), "raul");
+        assertEquals("PENDING", result.status());
+
+        ArgumentCaptor<SagaOutbox> captor = ArgumentCaptor.forClass(SagaOutbox.class);
+        verify(outboxRepository).save(captor.capture());
+        var entry = captor.getValue();
+        var body = objectMapper.readTree(entry.getPayload());
+        assertEquals(SagaMessages.T2_RESERVE, entry.getRoutingKey());
+        assertEquals("A320neo", body.get("aircraftModelOrCategory").asText());
+        assertEquals(departure.toInstant(java.time.ZoneOffset.UTC),
+                java.time.Instant.parse(body.get("departureTime").asText()));
+        assertEquals(SagaMessages.commandId(entry.getSagaUuid(), SagaMessages.T2_RESERVE).toString(),
+                body.get("messageId").asText());
+    }
+
+    @Test
+    void missingFlightDurationCompensatesSlotWithoutStartingT3() {
+        var response = new SagaMessages.TransactionResponse(saga.getSagaUuid(), "t2-missing-duration",
+                "T2", true, null, null, saga.getFlightUuid(), null, null);
+        orchestrator.handleT2(response);
+        assertEquals(SagaStatus.COMPENSATING_T2, saga.getStatus());
+        ArgumentCaptor<SagaOutbox> captor = ArgumentCaptor.forClass(SagaOutbox.class);
+        verify(outboxRepository).save(captor.capture());
+        assertEquals(SagaMessages.T2_COMPENSATE, captor.getValue().getRoutingKey());
     }
 
     @Test
@@ -165,13 +208,17 @@ class ScheduleFlightSagaOrchestratorTest {
         SagaOutbox command = captor.getValue();
 
         assertEquals(
-                "saga.t3.reserve-aircraft",
+                SagaMessages.T3_RESERVE,
                 command.getRoutingKey());
 
-        assertEquals(
-                "raul",
-                objectMapper.readTree(command.getPayload())
-                        .get("principal").asText());
+        var payload = objectMapper.readTree(command.getPayload());
+        assertEquals("raul", payload.get("actorId").asText());
+        assertEquals(saga.getSagaUuid().toString(), payload.get("reservationId").asText());
+        assertEquals(SagaMessages.commandId(saga.getSagaUuid(), SagaMessages.T3_RESERVE).toString(),
+                payload.get("messageId").asText());
+        assertEquals(java.time.Duration.ofMinutes(45),
+                java.time.Duration.between(java.time.Instant.parse(payload.get("startTime").asText()),
+                        java.time.Instant.parse(payload.get("endTime").asText())));
     }
 
     @Test
@@ -224,14 +271,14 @@ class ScheduleFlightSagaOrchestratorTest {
                 captor.getAllValues().get(1);
 
         assertEquals(
-                "saga.t2.release-slot",
+                SagaMessages.T2_COMPENSATE,
                 releaseCommand.getRoutingKey());
 
         assertEquals(
-                "raul",
+                "Rejected during test",
                 objectMapper
                         .readTree(releaseCommand.getPayload())
-                        .get("principal").asText());
+                        .get("reason").asText());
 
         // Confirm that the airport released the slot.
         orchestrator.handleT2Release(
@@ -289,6 +336,10 @@ class ScheduleFlightSagaOrchestratorTest {
                 saga.getSagaUuid() + ":" + transaction,
                 transaction,
                 accepted,
-                accepted ? null : "Rejected during test");
+                accepted ? null : "Rejected during test",
+                "T2".equals(transaction) && accepted ? 45 : null,
+                saga.getFlightUuid(),
+                saga.getSagaUuid().toString(),
+                saga.getAircraftRegistrationNumber());
     }
 }

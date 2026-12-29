@@ -36,6 +36,21 @@ public class SagaOutbox {
 
     private Integer recoveryAttempts;
 
+    @Column(length = 128)
+    private String traceParent;
+
+    @Column(length = 512)
+    private String traceState;
+
+    void setTraceContext(SagaTraceContext context) {
+        this.traceParent = context.traceParent();
+        this.traceState = context.traceState();
+    }
+
+    SagaTraceContext traceContext() {
+        return new SagaTraceContext(traceParent, traceState);
+    }
+
     protected SagaOutbox() {
     }
 

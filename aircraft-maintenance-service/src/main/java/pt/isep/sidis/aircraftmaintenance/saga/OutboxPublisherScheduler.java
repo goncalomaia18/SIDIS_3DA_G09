@@ -1,5 +1,6 @@
 package pt.isep.sidis.aircraftmaintenance.saga;
 
+import io.opentelemetry.context.Scope;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.amqp.core.Message;
@@ -55,7 +56,7 @@ public class OutboxPublisherScheduler {
         );
 
         for (OutboxRow row : rows) {
-            try {
+            try (Scope ignored = AircraftSagaTraceContext.restore(row.traceparent())) {
                 MessageProperties props = new MessageProperties();
                 props.setContentType(MessageProperties.CONTENT_TYPE_JSON);
                 props.setMessageId(row.messageId());

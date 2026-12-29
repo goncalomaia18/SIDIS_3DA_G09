@@ -5,6 +5,7 @@ import jakarta.persistence.*;
 import org.springframework.util.Assert;
 
 import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.UUID;
 
 @Entity
@@ -61,7 +62,7 @@ public class ScheduledFlight {
         );
 
         Assert.isTrue(
-                scheduledDateTime.isAfter(LocalDateTime.now()),
+                scheduledDateTime.isAfter(LocalDateTime.now(ZoneOffset.UTC)),
                 "Cannot schedule a flight in the past."
         );
 
@@ -74,7 +75,6 @@ public class ScheduledFlight {
 
         this.scheduledDateTime = scheduledDateTime;
         this.status = FlightStatus.PENDING;
-        this.flightUuid = UUID.randomUUID();
     }
 
     @PrePersist

@@ -29,7 +29,8 @@ public class FlightPeerClient {
             @Value("${flight.peer.password:}") String password,
             @Value("${sidis.security.peer-oauth-enabled:false}")
             boolean oauthEnabled,
-            ObjectProvider<OAuth2AuthorizedClientManager> managerProvider) {
+            ObjectProvider<OAuth2AuthorizedClientManager> managerProvider,
+            RestClient.Builder restClientBuilder) {
 
         SimpleClientHttpRequestFactory factory =
                 new SimpleClientHttpRequestFactory();

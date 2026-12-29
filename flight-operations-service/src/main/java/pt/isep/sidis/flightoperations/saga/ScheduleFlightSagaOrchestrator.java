@@ -1,6 +1,7 @@
 package pt.isep.sidis.flightoperations.saga;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.SerializationFeature;
 
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -11,6 +12,8 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.context.ApplicationEventPublisher;
 
 import pt.isep.sidis.flightoperations.events.ScheduledFlightProjectionEvent;
+import pt.isep.sidis.flightoperations.client.AircraftClient;
+import pt.isep.sidis.flightoperations.application.dto.AircraftResponseDTO;
 import pt.isep.sidis.flightoperations.application.dto.CreateScheduledFlightDTO;
 import pt.isep.sidis.flightoperations.application.dto.ScheduledFlightViewDTO;
 import pt.isep.sidis.flightoperations.domain.FlightStatus;
@@ -19,6 +22,9 @@ import pt.isep.sidis.flightoperations.repositories.ScheduledFlightRepository;
 
 import java.time.Duration;
 import java.time.LocalDateTime;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
 
 @Service
 public class ScheduleFlightSagaOrchestrator {
@@ -28,6 +34,7 @@ public class ScheduleFlightSagaOrchestrator {
     private final SagaInstanceRepository sagaRepository;
     private final SagaOutboxRepository outboxRepository;
     private final ObjectMapper objectMapper;
+    private final AircraftClient aircraftClient;
 
     private final Counter sagaStarted;
     private final Counter sagaCompleted;
@@ -40,13 +47,15 @@ public class ScheduleFlightSagaOrchestrator {
             SagaOutboxRepository outboxRepository,
             ObjectMapper objectMapper,
             MeterRegistry meterRegistry,
-            ApplicationEventPublisher eventPublisher) {
+            ApplicationEventPublisher eventPublisher,
+            AircraftClient aircraftClient) {
 
         this.flightRepository = flightRepository;
         this.sagaRepository = sagaRepository;
         this.outboxRepository = outboxRepository;
         this.objectMapper = objectMapper;
         this.eventPublisher = eventPublisher;
+        this.aircraftClient = aircraftClient;
 
         this.sagaStarted =
                 meterRegistry.counter("sidis.saga.started");
@@ -69,7 +78,7 @@ public class ScheduleFlightSagaOrchestrator {
         LocalDateTime dateTime =
                 LocalDateTime.parse(dto.scheduledDateTime());
 
-        if (!dateTime.isAfter(LocalDateTime.now())) {
+        if (!dateTime.isAfter(LocalDateTime.now(ZoneOffset.UTC))) {
             throw new IllegalArgumentException(
                     "Scheduled flight date must be in the future.");
         }
@@ -78,6 +87,13 @@ public class ScheduleFlightSagaOrchestrator {
                 dto.registrationNumber().trim().toUpperCase();
 
         String routeId = dto.routeId().trim();
+
+        // T2 validates the actual aircraft model, not its registration number.
+        AircraftResponseDTO aircraft = aircraftClient
+                .getAircraftByRegistrationNumber(registration);
+        if (aircraft == null || aircraft.modelName() == null || aircraft.modelName().isBlank()) {
+            throw new IllegalStateException("Aircraft model unavailable for slot validation");
+        }
 
         ScheduledFlight flight = flightRepository.saveAndFlush(
                 new ScheduledFlight(
@@ -92,17 +108,19 @@ public class ScheduleFlightSagaOrchestrator {
                 dateTime,
                 principal);
 
+        saga.setTraceContext(SagaTraceContext.capture());
         saga.waitingT2();
 
         saga = sagaRepository.saveAndFlush(saga);
 
-        enqueue(saga, "saga.t2.reserve-slot",
+        enqueue(saga, SagaMessages.T2_RESERVE,
                 new SagaMessages.ReserveSlotCommand(
+                        SagaMessages.commandId(saga.getSagaUuid(), SagaMessages.T2_RESERVE),
                         saga.getSagaUuid(),
                         saga.getFlightUuid(),
                         saga.getRouteId(),
-                        dateTime,
-                        saga.getPrincipal()));
+                        aircraft.modelName(),
+                        dateTime.toInstant(ZoneOffset.UTC)));
         publishProjection(flight);
         sagaStarted.increment();
 
@@ -136,12 +154,27 @@ public class ScheduleFlightSagaOrchestrator {
 
         saga.t2Accepted();
 
-        enqueue(saga, "saga.t3.reserve-aircraft",
+        // T2 has reserved a slot: only start T3 when its reply contains a valid duration.
+        Integer duration = response.estimatedFlightTime();
+        if (duration == null || duration <= 0) {
+            saga.t3Rejected();
+            enqueueSlotRelease(saga, "T2 returned no valid flight duration");
+            return;
+        }
+
+        // The API's offset-free timestamps are interpreted as UTC. T3 enforces
+        // the G09 turnaround itself; the interval here is just the flight.
+        Instant departure = saga.getScheduledDateTime().toInstant(ZoneOffset.UTC);
+
+        enqueue(saga, SagaMessages.T3_RESERVE,
                 new SagaMessages.ReserveAircraftCommand(
+                        SagaMessages.commandId(saga.getSagaUuid(), SagaMessages.T3_RESERVE),
                         saga.getSagaUuid(),
+                        saga.getSagaUuid().toString(),
                         saga.getFlightUuid(),
                         saga.getAircraftRegistrationNumber(),
-                        saga.getScheduledDateTime(),
+                        departure,
+                        departure.plus(duration, ChronoUnit.MINUTES),
                         saga.getPrincipal()));
     }
 
@@ -164,12 +197,8 @@ public class ScheduleFlightSagaOrchestrator {
 
             saga.t3Rejected();
 
-            enqueue(saga, "saga.t2.release-slot",
-                    new SagaMessages.ReleaseSlotCommand(
-                            saga.getSagaUuid(),
-                            saga.getFlightUuid(),
-                            saga.getRouteId(),
-                            saga.getPrincipal()));
+            enqueueSlotRelease(saga, response.reason() == null
+                    ? "T3 rejected reservation" : response.reason());
 
             // Wait for confirmation before compensating T1.
             return;
@@ -234,10 +263,21 @@ public class ScheduleFlightSagaOrchestrator {
                     "Saga response must contain sagaId");
         }
 
-        return sagaRepository
+        SagaInstance saga = sagaRepository
                 .findBySagaUuid(response.sagaId())
                 .orElseThrow(() ->
                         new IllegalArgumentException("Unknown saga"));
+
+        if (("T2".equals(response.transaction()) || "T2_RELEASE".equals(response.transaction()))
+                && !saga.getFlightUuid().equals(response.flightId())) {
+            throw new IllegalArgumentException("T2 response flightId does not match saga");
+        }
+        if ("T3".equals(response.transaction())
+                && (!saga.getSagaUuid().toString().equals(response.reservationId())
+                || !saga.getAircraftRegistrationNumber().equalsIgnoreCase(response.registrationNumber()))) {
+            throw new IllegalArgumentException("T3 response reservation or aircraft does not match saga");
+        }
+        return saga;
     }
 
     private void compensateT1(SagaInstance saga) {
@@ -264,6 +304,13 @@ public class ScheduleFlightSagaOrchestrator {
                         LocalDateTime.now()));
     }
 
+    private void enqueueSlotRelease(SagaInstance saga, String reason) {
+        enqueue(saga, SagaMessages.T2_COMPENSATE,
+                new SagaMessages.ReleaseSlotCommand(
+                        SagaMessages.commandId(saga.getSagaUuid(), SagaMessages.T2_COMPENSATE),
+                        saga.getSagaUuid(), saga.getFlightUuid(), reason));
+    }
+
     private void enqueue(
             SagaInstance saga,
             String routingKey,
@@ -271,10 +318,14 @@ public class ScheduleFlightSagaOrchestrator {
 
         try {
 
-            outboxRepository.save(new SagaOutbox(
+            SagaOutbox entry = new SagaOutbox(
                     saga.getSagaUuid(),
                     routingKey,
-                    objectMapper.writeValueAsString(payload)));
+                    objectMapper.writer()
+                            .without(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS)
+                            .writeValueAsString(payload));
+            entry.setTraceContext(SagaTraceContext.forSaga(saga.traceContext()));
+            outboxRepository.save(entry);
 
         } catch (Exception exception) {
 

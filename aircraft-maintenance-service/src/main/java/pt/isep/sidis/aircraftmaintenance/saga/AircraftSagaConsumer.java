@@ -32,7 +32,8 @@ public class AircraftSagaConsumer {
     public void onReserveCommand(SagaContracts.ReserveAircraftCommand cmd, Message rawMessage) {
         String actorId = headerOrDefault(rawMessage, "actorId", cmd.actorId());
         String traceId = headerOrDefault(rawMessage, "traceId", currentTraceId());
-        String traceparent = headerOrDefault(rawMessage, "traceparent", null);
+        String traceparent = AircraftSagaTraceContext.captureTraceparent(
+                headerOrDefault(rawMessage, "traceparent", null));
         String sagaId = headerOrDefault(rawMessage, "sagaId", cmd.sagaId());
 
         String prevSaga = MDC.get("sagaId");
@@ -56,7 +57,8 @@ public class AircraftSagaConsumer {
     public void onReleaseCommand(SagaContracts.ReleaseAircraftReservationCommand cmd, Message rawMessage) {
         String actorId = headerOrDefault(rawMessage, "actorId", cmd.actorId());
         String traceId = headerOrDefault(rawMessage, "traceId", currentTraceId());
-        String traceparent = headerOrDefault(rawMessage, "traceparent", null);
+        String traceparent = AircraftSagaTraceContext.captureTraceparent(
+                headerOrDefault(rawMessage, "traceparent", null));
         String sagaId = headerOrDefault(rawMessage, "sagaId", cmd.sagaId());
 
         String prevSaga = MDC.get("sagaId");
