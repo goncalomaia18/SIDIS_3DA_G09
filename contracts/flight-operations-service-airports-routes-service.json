@@ -1,0 +1,39 @@
+{
+  "consumer": {
+    "name": "flight-operations-service"
+  },
+  "interactions": [
+    {
+      "description": "a readiness request",
+      "providerStates": [
+        {
+          "name": "Airports & Routes is ready"
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "path": "/actuator/health/readiness"
+      },
+      "response": {
+        "body": {
+          "status": "UP"
+        },
+        "headers": {
+          "Content-Type": "application/vnd.spring-boot.actuator.v3+json"
+        },
+        "status": 200
+      }
+    }
+  ],
+  "metadata": {
+    "pact-jvm": {
+      "version": "4.6.17"
+    },
+    "pactSpecification": {
+      "version": "3.0.0"
+    }
+  },
+  "provider": {
+    "name": "airports-routes-service"
+  }
+}
