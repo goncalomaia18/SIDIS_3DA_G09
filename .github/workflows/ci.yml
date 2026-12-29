@@ -78,7 +78,7 @@ jobs:
           kubectl config rename-context kind-kind docker-desktop
       - name: Imagens para o cluster
         run: |
-          echo "KEYCLOAK_ADMIN_PASSWORD=admin" > .env
+          pwsh ./init-env.ps1
           mkdir -p monitoring/secrets && openssl rand -hex 16 | tr -d '\n' > monitoring/secrets/prometheus-client-secret
           for s in flight-blue flight-green airports-routes aircraft-maintenance; do
             docker compose -f docker-compose.assignment3.yml build $s
