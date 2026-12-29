@@ -63,6 +63,21 @@ public class SagaInstance {
     @Column(name = "message_id", nullable = false)
     private Set<String> processedMessageIds = new HashSet<>();
 
+    @Column(length = 128)
+    private String traceParent;
+
+    @Column(length = 512)
+    private String traceState;
+
+    void setTraceContext(SagaTraceContext context) {
+        this.traceParent = context.traceParent();
+        this.traceState = context.traceState();
+    }
+
+    SagaTraceContext traceContext() {
+        return new SagaTraceContext(traceParent, traceState);
+    }
+
     protected SagaInstance() {
     }
 

@@ -129,13 +129,13 @@ public class SagaRecovery {
         return switch (status) {
 
             case WAITING_T2 ->
-                    "saga.t2.reserve-slot";
+                    SagaMessages.T2_RESERVE;
 
             case WAITING_T3 ->
-                    "saga.t3.reserve-aircraft";
+                    SagaMessages.T3_RESERVE;
 
             case COMPENSATING_T2 ->
-                    "saga.t2.release-slot";
+                    SagaMessages.T2_COMPENSATE;
 
             default -> null;
         };

@@ -12,6 +12,9 @@ import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import pt.isep.sidis.flightoperations.saga.SagaMessages;
+import org.springframework.amqp.support.converter.SimpleMessageConverter;
+import org.springframework.context.annotation.Primary;
 
 @Configuration
 public class RabbitMQConfig {
@@ -32,6 +35,12 @@ public class RabbitMQConfig {
     }
 
     @Bean
+    public TopicExchange aircraftSagaExchange(
+            @Value("${sidis.rabbitmq.aircraft-saga.exchange:saga.t3.exchange}") String name) {
+        return new TopicExchange(name, true, false);
+    }
+
+    @Bean
     public Queue sagaResponseQueue() {
         return QueueBuilder.durable(SAGA_RESPONSE_QUEUE)
                 .deadLetterExchange("sidis.saga.dlx")
@@ -40,9 +49,27 @@ public class RabbitMQConfig {
     }
 
     @Bean
-    public Binding sagaResponseBinding(Queue sagaResponseQueue, TopicExchange sagaExchange) {
+    public Binding sagaResponseBinding(
+            @Qualifier("sagaResponseQueue") Queue sagaResponseQueue,
+            @Qualifier("sagaExchange") TopicExchange sagaExchange) {
         return BindingBuilder.bind(sagaResponseQueue)
-                .to(sagaExchange).with("saga.response.*");
+                .to(sagaExchange).with(SagaMessages.T2_REPLY);
+    }
+
+    @Bean
+    public Binding aircraftSagaReservedBinding(
+            @Qualifier("sagaResponseQueue") Queue sagaResponseQueue,
+            @Qualifier("aircraftSagaExchange") TopicExchange exchange) {
+        return BindingBuilder.bind(sagaResponseQueue)
+                .to(exchange).with(SagaMessages.T3_RESERVED);
+    }
+
+    @Bean
+    public Binding aircraftSagaRejectedBinding(
+            @Qualifier("sagaResponseQueue") Queue sagaResponseQueue,
+            @Qualifier("aircraftSagaExchange") TopicExchange exchange) {
+        return BindingBuilder.bind(sagaResponseQueue)
+                .to(exchange).with(SagaMessages.T3_REJECTED);
     }
 
     @Bean
@@ -97,11 +124,15 @@ public class RabbitMQConfig {
     }
 
     @Bean
+    @Primary
     public JacksonJsonMessageConverter jsonMessageConverter() {
         return new JacksonJsonMessageConverter();
     }
 
-
+    @Bean
+    public SimpleMessageConverter sagaRawMessageConverter() {
+        return new SimpleMessageConverter();
+    }
     @Bean
     public Queue scheduledFlightQueue(
             @Value("${sidis.rabbitmq.flight.queue}") String queueName) {

@@ -1,5 +1,8 @@
 package pt.isep.sidis.flightoperations.saga;
 
+import io.opentelemetry.api.trace.Span;
+import io.opentelemetry.api.trace.SpanContext;
+import io.opentelemetry.context.Scope;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -33,6 +36,9 @@ public class SagaOutboxPublisher {
     @Value("${sidis.saga.outbox-confirm-timeout-ms:5000}")
     private long confirmTimeoutMs = 5000;
 
+    @Value("${sidis.rabbitmq.aircraft-saga.exchange:saga.t3.exchange}")
+    private String aircraftSagaExchange = "saga.t3.exchange";
+
     public SagaOutboxPublisher(
             SagaOutboxRepository repository,
             RabbitTemplate rabbitTemplate) {
@@ -51,7 +57,7 @@ public class SagaOutboxPublisher {
                 repository.findTop10ByStatusOrderByIdAsc(
                         SagaOutbox.OutboxStatus.PENDING)) {
 
-            try {
+            try (Scope ignored = entry.traceContext().restore()) {
 
                 Message message = MessageBuilder
                         .withBody(entry.getPayload()
@@ -61,15 +67,27 @@ public class SagaOutboxPublisher {
                         .setDeliveryMode(
                                 MessageDeliveryMode.PERSISTENT)
                         .setMessageId(
-                                "flight-saga-outbox:" + entry.getId())
+                                SagaMessages.commandId(entry.getSagaUuid(),
+                                        entry.getRoutingKey()).toString())
                         .build();
+
+                // Observation on RabbitTemplate will create a producer span
+                // under the restored context and propagate its headers.
+                message.getMessageProperties().setHeader("sagaId", entry.getSagaUuid().toString());
+                SagaTraceContext.capture().headers().forEach(
+                        message.getMessageProperties()::setHeader);
+                SpanContext context = Span.current().getSpanContext();
+                if (context.isValid()) {
+                    message.getMessageProperties().setHeader("traceId", context.getTraceId());
+                }
 
                 CorrelationData correlationData =
                         new CorrelationData(
                                 UUID.randomUUID().toString());
 
                 rabbitTemplate.send(
-                        RabbitMQConfig.SAGA_EXCHANGE_NAME,
+                        SagaMessages.T3_RESERVE.equals(entry.getRoutingKey())
+                                ? aircraftSagaExchange : RabbitMQConfig.SAGA_EXCHANGE_NAME,
                         entry.getRoutingKey(),
                         message,
                         correlationData);

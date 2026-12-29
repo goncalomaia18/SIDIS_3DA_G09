@@ -1,0 +1,239 @@
+# WP1 local integration environment. HTTP/AMQP without TLS only for this local
+# test; mTLS and AMQPS must be enabled in the final deployment.
+name: sidis_3da_g09
+
+x-flight-env: &flight-env
+  SERVER_PORT: 8080
+  FLIGHT_DB_URL: jdbc:postgresql://postgres:5432/flightdb_wp1
+  DB_DRIVER: org.postgresql.Driver
+  DB_USERNAME: flight
+  DB_PASSWORD: flight
+  H2_CONSOLE_ENABLED: "false"
+  RABBITMQ_HOST: rabbitmq
+  RABBITMQ_PORT: 5672
+  RABBITMQ_USERNAME: sidis
+  RABBITMQ_PASSWORD: sidis
+  SPRING_RABBITMQ_VIRTUAL_HOST: sidis-wp1
+  SIDIS_RABBITMQ_AIRCRAFT_SAGA_EXCHANGE: saga.t3.exchange
+  SPRING_PROFILES_ACTIVE: jwt,service-oauth
+  JWT_ISSUER_URI: http://localhost:8090/realms/sidis
+  JWT_JWK_SET_URI: http://keycloak:8080/realms/sidis/protocol/openid-connect/certs
+  JWT_AUDIENCE: flight-operations-service
+  FLIGHT_OAUTH_CLIENT_SECRET: ${FLIGHT_OAUTH_CLIENT_SECRET:-}
+  KEYCLOAK_TOKEN_URI: http://keycloak:8080/realms/sidis/protocol/openid-connect/token
+  ROUTES_SERVICE_URLS: http://airports-routes:8083
+  AIRCRAFT_SERVICE_URLS: http://aircraft-maintenance:8081
+  FLIGHT_AIRCRAFT_OAUTH_CLIENT_SECRET: ${FLIGHT_AIRCRAFT_OAUTH_CLIENT_SECRET:-}
+  # Separate token for Aircraft, without granting Flight Planner to flight-peer.
+  SPRING_APPLICATION_JSON: >-
+    {
+    "sidis.security.aircraft-oauth-enabled":true,
+    "services.aircraft-maintenance.oauth-registration-id":"aircraft",
+    "sidis.rabbitmq.aircraft-saga.exchange":"saga.t3.exchange",
+    "spring.security.oauth2.client.registration.aircraft.provider":"keycloak",
+    "spring.security.oauth2.client.registration.aircraft.client-id":"sidis-flight-aircraft",
+    "spring.security.oauth2.client.registration.aircraft.client-secret":"$${FLIGHT_AIRCRAFT_OAUTH_CLIENT_SECRET}",
+    "spring.security.oauth2.client.registration.aircraft.authorization-grant-type":"client_credentials",
+    "spring.security.oauth2.client.registration.aircraft.client-authentication-method":"client_secret_basic"}
+  OTLP_TRACING_ENABLED: "true"
+  OTLP_TRACES_ENDPOINT: http://jaeger:4318/v1/traces
+  TRACING_SAMPLING_PROBABILITY: "1.0"
+services:
+  # Existing database instance and volume. flightdb_wp1 is created separately.
+  postgres:
+    image: postgres:17
+    ports:
+      - "5433:5432"
+    environment:
+      POSTGRES_DB: flightdb
+      POSTGRES_USER: flight
+      POSTGRES_PASSWORD: flight
+    volumes:
+      - postgres-flight-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U flight -d flightdb"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  postgres-airports:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: airports_routes_db
+      POSTGRES_USER: airports
+      POSTGRES_PASSWORD: ${AIRPORTS_DB_PASSWORD:-airports-dev-only}
+    volumes:
+      - postgres-airports-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U airports -d airports_routes_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  postgres-aircraft:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: aircraft_db
+      POSTGRES_USER: aircraft
+      POSTGRES_PASSWORD: ${AIRCRAFT_DB_PASSWORD:-aircraft-dev-only}
+    volumes:
+      - postgres-aircraft-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U aircraft -d aircraft_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  rabbitmq:
+    image: rabbitmq:3-management
+    ports:
+      - "5673:5672"
+      - "15673:15672"
+    environment:
+      RABBITMQ_DEFAULT_USER: sidis
+      RABBITMQ_DEFAULT_PASS: sidis
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.8.4
+    command:
+      - start-dev
+      - --hostname=http://localhost:8090
+    ports:
+      - "127.0.0.1:8090:8080"
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-}
+    volumes:
+      - keycloak-data:/opt/keycloak/data
+
+  jaeger:
+    image: jaegertracing/jaeger:2.23.0
+    ports:
+      - "127.0.0.1:16686:16686"
+
+  flight-blue:
+    build: ./flight-operations-service
+    ports:
+      - "8080:8080"
+    environment:
+      <<: *flight-env
+      FLIGHT_PEERS: http://flight-green:8080
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_started
+      keycloak:
+        condition: service_started
+
+  flight-green:
+    build: ./flight-operations-service
+    ports:
+      - "8082:8080"
+    environment:
+      <<: *flight-env
+      FLIGHT_PEERS: http://flight-blue:8080
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_started
+      keycloak:
+        condition: service_started
+
+  airports-routes:
+    build: ./airports-routes-service
+    ports:
+      - "8083:8083"
+    environment:
+      SERVER_PORT: 8083
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres-airports:5432/airports_routes_db
+      SPRING_DATASOURCE_USERNAME: airports
+      SPRING_DATASOURCE_PASSWORD: ${AIRPORTS_DB_PASSWORD:-airports-dev-only}
+      SPRING_JPA_DDL_AUTO: update
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_PORT: 5672
+      RABBITMQ_USERNAME: sidis
+      RABBITMQ_PASSWORD: sidis
+      SPRING_RABBITMQ_VIRTUAL_HOST: sidis-wp1
+      SPRING_RABBITMQ_SSL_ENABLED: "false"
+      KEYCLOAK_ISSUER_URI: http://localhost:8090/realms/sidis
+      KEYCLOAK_JWK_URI: http://keycloak:8080/realms/sidis/protocol/openid-connect/certs
+      SPRING_APPLICATION_JSON: '{"spring.security.oauth2.resourceserver.jwt.audiences":["airports-routes-api"]}'
+      MANAGEMENT_TRACING_EXPORT_ZIPKIN_ENABLED: "true"
+      MANAGEMENT_TRACING_EXPORT_ZIPKIN_ENDPOINT: http://jaeger:9411/api/v2/spans
+      MANAGEMENT_TRACING_SAMPLING_PROBABILITY: "1.0"
+      SPRING_RABBITMQ_TEMPLATE_OBSERVATIONENABLED: "true"
+      SPRING_RABBITMQ_LISTENER_SIMPLE_OBSERVATIONENABLED: "true"
+    depends_on:
+      postgres-airports:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_started
+      keycloak:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8083/actuator/health/readiness"]
+      interval: 15s
+      timeout: 5s
+      start_period: 60s
+      retries: 8
+
+  aircraft-maintenance:
+    build: ./aircraft-maintenance-service
+    ports:
+      - "8081:8081"
+      - "127.0.0.1:9081:9081"
+    environment:
+      SERVER_PORT: 8081
+      MANAGEMENT_PORT: 9081
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres-aircraft:5432/aircraft_db
+      SPRING_DATASOURCE_USERNAME: aircraft
+      SPRING_DATASOURCE_PASSWORD: ${AIRCRAFT_DB_PASSWORD:-aircraft-dev-only}
+      JPA_DDL_AUTO: update
+      FLYWAY_BASELINE: "true"
+      SPRING_RABBITMQ_HOST: rabbitmq
+      SPRING_RABBITMQ_PORT: 5672
+      SPRING_RABBITMQ_USERNAME: sidis
+      SPRING_RABBITMQ_PASSWORD: sidis
+      SPRING_RABBITMQ_VIRTUAL_HOST: sidis-wp1
+      SPRING_RABBITMQ_SSL_ENABLED: "false"
+      SAGA_EXCHANGE: saga.t3.exchange
+      SIDIS_SECURITY_JWT_MODE: idp
+      SIDIS_SECURITY_JWT_ISSUER: http://localhost:8090/realms/sidis
+      SIDIS_SECURITY_JWT_AUDIENCE: aircraft-maintenance-api
+      SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_ISSUER_URI: http://localhost:8090/realms/sidis
+      SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_JWK_SET_URI: http://keycloak:8080/realms/sidis/protocol/openid-connect/certs
+      SPRING_APPLICATION_JSON: '{"spring.security.oauth2.resourceserver.jwt.audiences":["aircraft-maintenance-api"]}'
+      DEV_TOKEN_ENABLED: "false"
+      OTLP_TRACING_ENABLED: "true"
+      OTLP_TRACES_ENDPOINT: http://jaeger:4318/v1/traces
+      TRACING_SAMPLING_PROBABILITY: "1.0"
+    depends_on:
+      postgres-aircraft:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_started
+      keycloak:
+        condition: service_started
+
+  prometheus:
+    image: prom/prometheus:v3.17.0
+    ports:
+      - "127.0.0.1:9090:9090"
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    secrets:
+      - prometheus_client_secret
+
+volumes:
+  postgres-flight-data:
+  postgres-airports-data:
+  postgres-aircraft-data:
+  keycloak-data:
+  prometheus-data:
+
+secrets:
+  prometheus_client_secret:
+    file: ./monitoring/secrets/prometheus-client-secret

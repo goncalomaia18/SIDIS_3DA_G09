@@ -1,7 +1,11 @@
 
 package pt.isep.sidis.flightoperations.client;
 
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.security.oauth2.client.OAuth2AuthorizeRequest;
+import org.springframework.security.oauth2.client.OAuth2AuthorizedClient;
+import org.springframework.security.oauth2.client.OAuth2AuthorizedClientManager;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
@@ -30,7 +34,14 @@ public class AircraftClient {
             String username,
 
             @Value("${services.aircraft-maintenance.password:Sidis123!}")
-            String password) {
+            String password,
+
+            @Value("${sidis.security.aircraft-oauth-enabled:${sidis.security.peer-oauth-enabled:false}}")
+            boolean oauthEnabled,
+            @Value("${services.aircraft-maintenance.oauth-registration-id:flight-peer}")
+            String registrationId,
+            ObjectProvider<OAuth2AuthorizedClientManager> managerProvider,
+            RestClient.Builder restClientBuilder) {
 
         this.serviceUrls = Arrays.stream(urls.split(","))
                 .map(String::trim)
@@ -44,11 +55,30 @@ public class AircraftClient {
         factory.setConnectTimeout(Duration.ofSeconds(2));
         factory.setReadTimeout(Duration.ofSeconds(3));
 
-        this.restClient = RestClient.builder()
-                .requestFactory(factory)
-                .defaultHeaders(headers ->
-                        headers.setBasicAuth(username, password))
-                .build();
+        RestClient.Builder builder = restClientBuilder.requestFactory(factory);
+        if (oauthEnabled) {
+            OAuth2AuthorizedClientManager manager = managerProvider.getObject();
+            builder.requestInterceptor((request, body, execution) -> {
+                OAuth2AuthorizedClient client;
+                try {
+                    client = manager.authorize(OAuth2AuthorizeRequest
+                            .withClientRegistrationId(registrationId)
+                            .principal("flight-operations-service")
+                            .build());
+                } catch (RuntimeException exception) {
+                    throw new IllegalStateException("Could not obtain Aircraft OAuth2 access token", exception);
+                }
+                if (client == null || client.getAccessToken() == null) {
+                    throw new IllegalStateException("Aircraft OAuth2 token unavailable");
+                }
+                request.getHeaders().setBearerAuth(client.getAccessToken().getTokenValue());
+                return execution.execute(request, body);
+            });
+        } else {
+            // Legacy development mode only.
+            builder.defaultHeaders(headers -> headers.setBasicAuth(username, password));
+        }
+        this.restClient = builder.build();
     }
 
     public AircraftResponseDTO getAircraftByRegistrationNumber(
