@@ -1,0 +1,389 @@
+{
+  "info": {
+    "name": "SIDIS G09 - SAGA SFO",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "plannerPassword",
+      "value": "admin"
+    }
+  ],
+  "item": [
+    {
+      "name": "0 - Preparacao",
+      "item": [
+        {
+          "name": "Token do planner",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "http://localhost:8090/realms/sidis/protocol/openid-connect/token",
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                {
+                  "key": "grant_type",
+                  "value": "password"
+                },
+                {
+                  "key": "client_id",
+                  "value": "sidis-cli"
+                },
+                {
+                  "key": "username",
+                  "value": "planner"
+                },
+                {
+                  "key": "password",
+                  "value": "{{plannerPassword}}"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('token obtido', () => pm.response.to.have.status(200));",
+                  "pm.collectionVariables.set('sagaToken', pm.response.json().access_token);",
+                  "// dia futuro aleatorio, para poder repetir a colecao",
+                  "const d = new Date(Date.UTC(2030, 0, 1) + Math.floor(Math.random() * 20000) * 86400000);",
+                  "pm.collectionVariables.set('dia', d.toISOString().slice(0, 10));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "1 - SAGA com sucesso",
+      "item": [
+        {
+          "name": "Sucesso - pedir voo as 10:00",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{sagaToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "http://localhost:8080/api/v3/scheduled-flights",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"routeId\": \"RT-OPOLIS\", \"registrationNumber\": \"CS-TPA\", \"scheduledDateTime\": \"{{dia}}T10:00:00\"}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('202: SAGA iniciada', () => pm.response.to.have.status(202));",
+                  "const f = pm.response.json();",
+                  "pm.test('v3 usa o designador do voo (A1)', () => pm.expect(f.flightDesignator).to.match(/^G9\\d{4,}-\\d{8}$/));",
+                  "pm.collectionVariables.set('vooOk', f.flightDesignator);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Sucesso - esperar SCHEDULED",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{sagaToken}}"
+              }
+            ],
+            "url": "http://localhost:8080/api/v3/scheduled-flights/{{vooOk}}"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const n = Number(pm.collectionVariables.get('tentativas') || 0);",
+                  "const s = pm.response.code === 200 ? pm.response.json().status : null;",
+                  "if ((s === null || s === 'PENDING') && n < 30) {",
+                  "  pm.collectionVariables.set('tentativas', n + 1);",
+                  "  pm.execution.setNextRequest(pm.info.requestName);",
+                  "  setTimeout(() => {}, 1000);",
+                  "} else {",
+                  "  pm.collectionVariables.set('tentativas', 0);",
+                  "  pm.test('estado final SCHEDULED', () => pm.expect(s).to.eql('SCHEDULED'));",
+                  "}"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "2 - Compensacao por turnaround (39 min)",
+      "item": [
+        {
+          "name": "Turnaround 38 min - pedir voo as 11:23",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{sagaToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "http://localhost:8080/api/v3/scheduled-flights",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"routeId\": \"RT-OPOLIS\", \"registrationNumber\": \"CS-TPA\", \"scheduledDateTime\": \"{{dia}}T11:23:00\"}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('202: SAGA iniciada', () => pm.response.to.have.status(202));",
+                  "const f = pm.response.json();",
+                  "pm.test('v3 usa o designador do voo (A1)', () => pm.expect(f.flightDesignator).to.match(/^G9\\d{4,}-\\d{8}$/));",
+                  "pm.collectionVariables.set('vooTurn', f.flightDesignator);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Turnaround 38 min - esperar CANCELLED",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{sagaToken}}"
+              }
+            ],
+            "url": "http://localhost:8080/api/v3/scheduled-flights/{{vooTurn}}"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const n = Number(pm.collectionVariables.get('tentativas') || 0);",
+                  "const s = pm.response.code === 200 ? pm.response.json().status : null;",
+                  "if ((s === null || s === 'PENDING') && n < 30) {",
+                  "  pm.collectionVariables.set('tentativas', n + 1);",
+                  "  pm.execution.setNextRequest(pm.info.requestName);",
+                  "  setTimeout(() => {}, 1000);",
+                  "} else {",
+                  "  pm.collectionVariables.set('tentativas', 0);",
+                  "  pm.test('estado final CANCELLED', () => pm.expect(s).to.eql('CANCELLED'));",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Turnaround 39 min - pedir voo as 11:24",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{sagaToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "http://localhost:8080/api/v3/scheduled-flights",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"routeId\": \"RT-OPOLIS\", \"registrationNumber\": \"CS-TPA\", \"scheduledDateTime\": \"{{dia}}T11:24:00\"}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('202: SAGA iniciada', () => pm.response.to.have.status(202));",
+                  "const f = pm.response.json();",
+                  "pm.test('v3 usa o designador do voo (A1)', () => pm.expect(f.flightDesignator).to.match(/^G9\\d{4,}-\\d{8}$/));",
+                  "pm.collectionVariables.set('vooLimite', f.flightDesignator);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Turnaround 39 min - esperar SCHEDULED",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{sagaToken}}"
+              }
+            ],
+            "url": "http://localhost:8080/api/v3/scheduled-flights/{{vooLimite}}"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const n = Number(pm.collectionVariables.get('tentativas') || 0);",
+                  "const s = pm.response.code === 200 ? pm.response.json().status : null;",
+                  "if ((s === null || s === 'PENDING') && n < 30) {",
+                  "  pm.collectionVariables.set('tentativas', n + 1);",
+                  "  pm.execution.setNextRequest(pm.info.requestName);",
+                  "  setTimeout(() => {}, 1000);",
+                  "} else {",
+                  "  pm.collectionVariables.set('tentativas', 0);",
+                  "  pm.test('estado final SCHEDULED', () => pm.expect(s).to.eql('SCHEDULED'));",
+                  "}"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "3 - Compensacao por night curfew (R0, OPO 23h-06h)",
+      "item": [
+        {
+          "name": "Curfew - pedir voo as 23:30",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{sagaToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "http://localhost:8080/api/v3/scheduled-flights",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"routeId\": \"RT-OPOLIS\", \"registrationNumber\": \"CS-TPA\", \"scheduledDateTime\": \"{{dia}}T23:30:00\"}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('202: SAGA iniciada', () => pm.response.to.have.status(202));",
+                  "const f = pm.response.json();",
+                  "pm.test('v3 usa o designador do voo (A1)', () => pm.expect(f.flightDesignator).to.match(/^G9\\d{4,}-\\d{8}$/));",
+                  "pm.collectionVariables.set('vooCurfew', f.flightDesignator);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Curfew - esperar CANCELLED",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{sagaToken}}"
+              }
+            ],
+            "url": "http://localhost:8080/api/v3/scheduled-flights/{{vooCurfew}}"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const n = Number(pm.collectionVariables.get('tentativas') || 0);",
+                  "const s = pm.response.code === 200 ? pm.response.json().status : null;",
+                  "if ((s === null || s === 'PENDING') && n < 30) {",
+                  "  pm.collectionVariables.set('tentativas', n + 1);",
+                  "  pm.execution.setNextRequest(pm.info.requestName);",
+                  "  setTimeout(() => {}, 1000);",
+                  "} else {",
+                  "  pm.collectionVariables.set('tentativas', 0);",
+                  "  pm.test('estado final CANCELLED', () => pm.expect(s).to.eql('CANCELLED'));",
+                  "}"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "4 - API v2 descontinuada",
+      "item": [
+        {
+          "name": "v2 responde com Deprecation e Sunset",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{sagaToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "http://localhost:8080/api/v2/scheduled-flights",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"routeId\": \"RT-OPOLIS\", \"registrationNumber\": \"CS-TPA\", \"scheduledDateTime\": \"{{dia}}T15:00:00\"}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('202', () => pm.response.to.have.status(202));",
+                  "pm.test('header Deprecation', () => pm.response.to.have.header('Deprecation'));",
+                  "pm.test('header Sunset', () => pm.response.to.have.header('Sunset'));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -65,6 +65,9 @@ jobs:
           npx --yes newman run postman/sidis-wp4-seguranca.postman_collection.json \
             --env-var adminPassword=admin --env-var plannerPassword=admin
 
+      - name: Postman - SAGA e curfew
+        run: npx --yes newman run postman/sidis-sfo-saga.postman_collection.json
+
   deploy:
     needs: [images, postman]
     runs-on: ubuntu-latest
